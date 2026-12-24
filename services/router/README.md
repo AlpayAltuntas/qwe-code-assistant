@@ -19,6 +19,12 @@ uv run router-serve                 # starts the API on 127.0.0.1:8787
 permissions) on first run. Every request to `/route` and `/retrieve` must
 carry `Authorization: Bearer <token>` — see threat-model.md S2.
 
+## Tests
+
+```sh
+uv run pytest   # no Ollama or indexed corpus required
+```
+
 ## Corpus (EDIFACT INVOIC + UBL Invoice + CII/ZUGFeRD, 5,011 chunks)
 
 - `edifact_d01b_invoic.html` — UN/EDIFACT D01B INVOIC segment clarifications

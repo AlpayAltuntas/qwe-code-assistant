@@ -23,6 +23,12 @@ Continue starts the server itself (`uv run --directory <path> edi-mcp-server`)
 uv run edi-mcp-server
 ```
 
+## Tests
+
+```sh
+uv run pytest   # needs the schemas from Setup; no router or Ollama required
+```
+
 ## Tools
 
 - **`parse_edi(content, format)`** — segment-by-segment (EDIFACT) or

@@ -49,9 +49,23 @@ def validate_cii(xml_text: str) -> list[Finding]:
     return [Finding("info", "ok", "schema validation passed (Factur-X/ZUGFeRD CII, EN16931)")]
 
 
+class UnreadablePdfError(ValueError):
+    """The input isn't a PDF we can get a Factur-X/ZUGFeRD XML out of."""
+
+
 def extract_cii_from_pdf(pdf_bytes: bytes) -> tuple[str, str]:
-    """Returns (attachment_filename, xml_text) for a ZUGFeRD/Factur-X PDF."""
-    filename, xml_bytes = get_xml_from_pdf(pdf_bytes, check_xsd=True)
+    """Returns (attachment_filename, xml_text) for a ZUGFeRD/Factur-X PDF.
+
+    Raises UnreadablePdfError for a corrupt PDF or one without an embedded
+    invoice. Doesn't schema-check the XML: that's validate_cii's job, so an
+    invalid embedded invoice is reported as a schema violation rather than
+    as an unreadable PDF."""
+    try:
+        filename, xml_bytes = get_xml_from_pdf(pdf_bytes, check_xsd=False)
+    except Exception as exc:  # noqa: BLE001 - pypdf/factur-x raise many types
+        raise UnreadablePdfError(f"could not read PDF: {exc}") from exc
+    if not xml_bytes:  # factur-x returns (False, False) when there's no attachment
+        raise UnreadablePdfError("PDF has no embedded Factur-X/ZUGFeRD XML")
     return filename, xml_bytes.decode("utf-8")
 
 

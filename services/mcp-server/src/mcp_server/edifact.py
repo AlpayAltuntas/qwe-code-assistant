@@ -159,14 +159,17 @@ def to_ir(result: ParseResult) -> Node:
     return root
 
 
-def _split_respecting_release(s: str, sep: str, release: str) -> list[str]:
+def _split_respecting_release(s: str, sep: str, release: str, *, unescape: bool = False) -> list[str]:
+    """Splits on unescaped `sep`. Only the innermost split (components) may
+    pass unescape=True: dropping release characters any earlier would make
+    an escaped "?+" or "?:" look like a real separator to the next split."""
     parts: list[str] = []
     current: list[str] = []
     i = 0
     while i < len(s):
         ch = s[i]
         if ch == release and i + 1 < len(s):
-            current.append(s[i + 1])
+            current.append(s[i + 1] if unescape else s[i : i + 2])
             i += 2
             continue
         if ch == sep:
@@ -225,7 +228,7 @@ def tokenize(text: str) -> ParseResult:
         parts = _split_respecting_release(raw, separators["element_sep"], separators["release"])
         tag = parts[0]
         elements = [
-            _split_respecting_release(p, separators["component_sep"], separators["release"])
+            _split_respecting_release(p, separators["component_sep"], separators["release"], unescape=True)
             for p in parts[1:]
         ]
         segments.append(Segment(tag=tag, elements=elements, raw=raw))

@@ -22,9 +22,9 @@ from mcp_server.synth import (
     generate_synthetic_ubl_invoice,
     generate_synthetic_zugferd_invoice,
 )
-from mcp_server.ubl import build_invoice_xml
+from mcp_server.ubl import Finding, build_invoice_xml
 from mcp_server.ubl import validate as ubl_validate
-from mcp_server.zugferd import assemble_pdf, extract_cii_from_pdf
+from mcp_server.zugferd import UnreadablePdfError, assemble_pdf, extract_cii_from_pdf
 from mcp_server.zugferd import validate_cii as zugferd_validate_cii
 
 EdiFormat = Literal["edifact", "ubl", "cii", "zugferd"]
@@ -47,7 +47,10 @@ def _cii_xml_from_content(content: str, format: EdiFormat) -> str:
     content is a base64-encoded PDF; extract the embedded CII XML."""
     if format == "cii":
         return content
-    pdf_bytes = base64.b64decode(content)
+    try:
+        pdf_bytes = base64.b64decode(content)
+    except ValueError as exc:
+        raise UnreadablePdfError(f"content is not valid base64: {exc}") from exc
     _filename, xml_text = extract_cii_from_pdf(pdf_bytes)
     return xml_text
 
@@ -150,7 +153,10 @@ def validate_with_citation(content: str, format: EdiFormat) -> dict:
         elif format == "ubl":
             return ubl_validate(content)
         else:
-            xml_text = _cii_xml_from_content(content, format)
+            try:
+                xml_text = _cii_xml_from_content(content, format)
+            except UnreadablePdfError as exc:
+                return [Finding("error", "unreadable-pdf", str(exc))]
             return zugferd_validate_cii(xml_text)
 
     try:
@@ -298,6 +304,8 @@ def apply_mapping_profile(
         result = run_with_timeout(_apply)
     except ParseTimeout as exc:
         return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - reported, not raised, to the caller
+        return {"error": f"could not apply mapping: {exc}"}
 
     if result.output is None:
         return {"error": "mapping incomplete", "notes": result.notes}
@@ -334,6 +342,8 @@ def build_document(
         output, notes = run_with_timeout(_build)
     except ParseTimeout as exc:
         return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - reported, not raised, to the caller
+        return {"error": f"could not build document: {exc}"}
 
     if output is None:
         return {"error": "could not build document", "notes": notes}
