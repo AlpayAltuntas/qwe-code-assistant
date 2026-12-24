@@ -25,3 +25,6 @@ services/web-api/.api-token
 # MCP server: fetched UBL XSD schemas — regenerate with
 # `uv run mcp-fetch-schemas` (see scripts/setup.sh).
 services/mcp-server/schemas/
+
+# dev-up.sh
+.logs/
