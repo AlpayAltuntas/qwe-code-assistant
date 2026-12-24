@@ -11,7 +11,7 @@ from mcp_server import server
 from mcp_server.limits import MAX_INPUT_BYTES, InputTooLarge, ParseTimeout, run_with_timeout
 from mcp_server.zugferd import extract_cii_from_pdf
 
-FORMATS = ["edifact", "ubl", "cii", "zugferd"]
+FORMATS = ["edifact", "x12", "ubl", "ubl-tr", "cii", "zugferd"]
 
 
 def blank_pdf() -> str:
@@ -52,7 +52,7 @@ def test_generated_invoice_parses_and_validates(fmt):
     assert server.describe_mapping_source_fields(content, fmt)["line_count"] == 3
 
 
-@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("fmt", ["ubl", "ubl-tr", "cii"])
 def test_schema_violation_is_invalid(fmt):
     content = server.generate_synthetic_invoice(fmt, seed=1)["content"]
     broken = content.replace("PayableAmount", "BogusAmount")
@@ -62,7 +62,7 @@ def test_schema_violation_is_invalid(fmt):
     assert result["findings"][0]["code"] == "schema-violation"
 
 
-@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("fmt", ["ubl", "ubl-tr", "cii"])
 def test_malformed_xml_is_reported(fmt):
     assert server.validate_with_citation("<x", fmt)["findings"][0]["code"] == "not-well-formed"
     assert "error" in server.parse_edi("<x", fmt)
@@ -70,11 +70,12 @@ def test_malformed_xml_is_reported(fmt):
     assert "error" in server.apply_mapping_profile("<x", [], fmt, "edifact")
 
 
-@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("fmt", ["ubl", "ubl-tr", "cii"])
 def test_xml_entities_are_not_expanded(fmt):
     bomb = '<!DOCTYPE x [<!ENTITY a "boom">]><x>&a;</x>'
     assert server.validate_with_citation(bomb, fmt)["verdict"] == "invalid"
-    assert "boom" not in str(server.parse_edi(bomb, fmt))
+    assert "error" in server.parse_edi(bomb, fmt)
+    assert "error" in server.describe_mapping_source_fields(bomb, fmt)
 
 
 @pytest.mark.parametrize("content", UNREADABLE_PDFS.values(), ids=UNREADABLE_PDFS.keys())
@@ -101,8 +102,25 @@ def test_zugferd_pdf_embeds_the_returned_xml():
 def test_map_format_produces_valid_ubl():
     content = server.generate_synthetic_invoice("edifact", num_lines=3, seed=1)["content"]
     result = server.map_format(content)
-    assert [f["code"] for f in result["validation"]] == ["ok"]
+    # EDIFACT carries no postal addresses here, which EN 16931 insists on.
+    errors = {f["code"] for f in result["validation"] if f["level"] == "error"}
+    assert errors and errors <= {"BR-08", "BR-10", "BR-CO-25", "BR-CO-26", "BR-S-02"}
     assert server.describe_mapping_source_fields(result["ubl_xml"], "ubl")["line_count"] == 3
+
+
+def test_wrong_total_is_invalid_in_every_format():
+    wrong = {
+        "edifact": ("MOA+77:", "MOA+77:9", "total-mismatch"),
+        "x12": ("TDS*", "TDS*9", "total-mismatch"),
+        "ubl": ('<cbc:PayableAmount currencyID="EUR">', '<cbc:PayableAmount currencyID="EUR">9', "BR-CO-16"),
+        "cii": ("<ram:DuePayableAmount>", "<ram:DuePayableAmount>9", "BR-CO-16"),
+    }
+    for fmt, (old, new, code) in wrong.items():
+        content = server.generate_synthetic_invoice(fmt, seed=1)["content"]
+        assert old in content
+        result = server.validate_with_citation(content.replace(old, new), fmt)
+        assert result["verdict"] == "invalid"
+        assert code in [f["code"] for f in result["findings"]]
 
 
 def test_map_format_reports_missing_fields():

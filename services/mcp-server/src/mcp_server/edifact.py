@@ -10,8 +10,11 @@ verdicts here are the ground truth handed to validate_with_citation.
 """
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 
+from mcp_server.findings import Finding, has_errors
 from mcp_server.ir import Node
+from mcp_server.totals import resolve_totals, to_decimal
 
 DEFAULT_COMPONENT_SEP = ":"
 DEFAULT_ELEMENT_SEP = "+"
@@ -70,7 +73,9 @@ LINE_GROUP_START_TAG = "LIN"
 DETAIL_SECTION_END_TAG = "UNS"  # Section Control: marks detail -> summary transition
 
 
-def group_segments(segments: list[Segment]) -> tuple[list[Segment], list[list[Segment]]]:
+def group_segments(
+    segments: list[Segment], start_tag: str = LINE_GROUP_START_TAG, end_tag: str = DETAIL_SECTION_END_TAG
+) -> tuple[list[Segment], list[list[Segment]]]:
     """Splits a message's segments into header-scope segments and a list of
     line-item groups, using LIN as the group boundary (D01B INVOIC: each
     line item's segment group starts with LIN).
@@ -92,12 +97,14 @@ def group_segments(segments: list[Segment]) -> tuple[list[Segment], list[list[Se
     generators omit it) fall back to end-of-message, which does risk that
     misattribution — a known limitation of not modeling full segment-group
     nesting (SG26 etc.) the way the real spec defines it.
+
+    X12 has the same flat shape, so x12.py reuses this with IT1 and TDS.
     """
-    uns_indices = [i for i, s in enumerate(segments) if s.tag == DETAIL_SECTION_END_TAG]
+    uns_indices = [i for i, s in enumerate(segments) if s.tag == end_tag]
     detail_end = uns_indices[0] if uns_indices else len(segments)
 
     line_start_indices = [
-        i for i, s in enumerate(segments) if s.tag == LINE_GROUP_START_TAG and i < detail_end
+        i for i, s in enumerate(segments) if s.tag == start_tag and i < detail_end
     ]
 
     line_groups: list[list[Segment]] = []
@@ -110,14 +117,6 @@ def group_segments(segments: list[Segment]) -> tuple[list[Segment], list[list[Se
 
     header_segments = [s for i, s in enumerate(segments) if not in_line_scope[i]]
     return header_segments, line_groups
-
-
-@dataclass
-class Finding:
-    level: str  # "error" | "warning" | "info"
-    code: str
-    message: str
-    segment_index: int | None = None
 
 
 @dataclass
@@ -147,7 +146,10 @@ def to_ir(result: ParseResult) -> Node:
     a line-tagged node" containment check works the same way it does for
     genuinely nested XML source formats — no EDIFACT-specific grouping
     logic needed downstream of this adapter."""
-    header_segments, line_groups = group_segments(result.segments)
+    return segments_to_ir(*group_segments(result.segments))
+
+
+def segments_to_ir(header_segments: list[Segment], line_groups: list[list[Segment]]) -> Node:
     root = Node(tag="__root__")
     for seg in header_segments:
         root.children.append(_segment_to_node(seg))
@@ -236,6 +238,10 @@ def tokenize(text: str) -> ParseResult:
     return ParseResult(segments=segments, separators=separators)
 
 
+def validate(text: str) -> list[Finding]:
+    return validate_structure(tokenize(text))
+
+
 def validate_structure(result: ParseResult) -> list[Finding]:
     findings: list[Finding] = []
     segments = result.segments
@@ -243,7 +249,7 @@ def validate_structure(result: ParseResult) -> list[Finding]:
     for i, seg in enumerate(segments):
         if not (2 <= len(seg.tag) <= 3 and seg.tag.isalpha() and seg.tag.isupper()):
             findings.append(
-                Finding("error", "bad-tag", f"segment {i}: {seg.tag!r} is not a valid segment tag", i)
+                Finding("error", "bad-tag", f"segment {i}: {seg.tag!r} is not a valid segment tag")
             )
         elif seg.tag not in SEGMENT_DESCRIPTIONS and seg.tag not in ("UNA",):
             findings.append(
@@ -252,7 +258,6 @@ def validate_structure(result: ParseResult) -> list[Finding]:
                     "unknown-tag",
                     f"segment {i}: tag {seg.tag!r} isn't in the curated description set "
                     "(not necessarily invalid — see citations for the authoritative spec)",
-                    i,
                 )
             )
 
@@ -274,7 +279,6 @@ def validate_structure(result: ParseResult) -> list[Finding]:
                     "error",
                     "control-ref-mismatch",
                     f"UNH message reference {unh_ref!r} does not match UNT reference {unt_ref!r}",
-                    unh_i,
                 )
             )
         expected_count = unt_i - unh_i + 1
@@ -286,7 +290,6 @@ def validate_structure(result: ParseResult) -> list[Finding]:
                     "segment-count-mismatch",
                     f"UNT declares {declared_count} segments but {expected_count} were found "
                     f"between UNH and UNT",
-                    unt_i,
                 )
             )
 
@@ -306,9 +309,79 @@ def validate_structure(result: ParseResult) -> list[Finding]:
     if unh_indices and not bgm_present:
         findings.append(Finding("error", "missing-bgm", "no BGM (beginning of message) segment found"))
 
+    if not has_errors(findings):
+        findings += _check_amounts(segments)
     if not findings:
-        findings.append(Finding("info", "ok", "structural checks passed"))
+        findings.append(Finding("info", "ok", "structure and totals checked (EDIFACT INVOIC)"))
 
+    return findings
+
+
+def _component(segment: Segment, element: int, component: int) -> str:
+    try:
+        return segment.elements[element][component]
+    except IndexError:
+        return ""
+
+
+def _amount(segments: list[Segment], *qualifiers: str) -> Decimal | None:
+    """The first MOA amount with one of these qualifiers, in order of preference."""
+    for qualifier in qualifiers:
+        for s in segments:
+            if s.tag == "MOA" and _component(s, 0, 0) == qualifier:
+                return to_decimal(_component(s, 0, 1))
+    return None
+
+
+def _check_amounts(segments: list[Segment]) -> list[Finding]:
+    """Arithmetic on the stated amounts. Only compares amounts the message
+    actually states, and leaves out messages with allowances or charges
+    (ALC), whose effect on the totals depends on the trading agreement."""
+    if any(s.tag == "ALC" for s in segments):
+        return []
+    findings: list[Finding] = []
+    header, lines = group_segments(segments)
+
+    line_amounts = []
+    for number, group in enumerate(lines, start=1):
+        amount = _amount(group, "203")
+        line_amounts.append(amount)
+        qty = next((s for s in group if s.tag == "QTY" and _component(s, 0, 0) == "47"), None)
+        pri = next((s for s in group if s.tag == "PRI"), None)
+        if amount is None or qty is None or pri is None:
+            continue
+        quantity, price = to_decimal(_component(qty, 0, 1)), to_decimal(_component(pri, 0, 1))
+        per = to_decimal(_component(pri, 0, 4)) or Decimal(1)  # price basis, e.g. "per 100"
+        if quantity is None or price is None:
+            findings.append(Finding("error", "bad-line-amount", f"line {number}: quantity or price is not a number"))
+        elif abs(quantity * price / per - amount) > Decimal("0.01"):
+            findings.append(
+                Finding(
+                    "error",
+                    "line-amount-mismatch",
+                    f"line {number}: {quantity} x {price} is {quantity * price / per:.2f}, but MOA+203 states {amount}",
+                )
+            )
+
+    if not lines or any(a is None for a in line_amounts):
+        return findings
+    net = sum(line_amounts, Decimal(0))
+    tolerance = Decimal("0.01") * len(lines)
+    stated_net, tax = _amount(header, "79"), _amount(header, "176", "124")
+    total = _amount(header, "77", "9", "128")
+    if stated_net is not None and abs(stated_net - net) > tolerance:
+        findings.append(
+            Finding("error", "net-total-mismatch", f"line amounts come to {net:.2f}, but MOA+79 states {stated_net}")
+        )
+    expected = net + (tax or 0)
+    if total is not None and abs(total - expected) > tolerance:
+        findings.append(
+            Finding(
+                "error",
+                "total-mismatch",
+                f"line amounts plus tax come to {expected:.2f}, but the invoice total states {total}",
+            )
+        )
     return findings
 
 
@@ -329,13 +402,31 @@ def write_segments(rows: list[tuple[str, list[list[str]]]], separators: dict[str
     return "\n".join(lines)
 
 
-# EDIFACT header/line fields this builder knows how to place — a subset of
-# the full canonical field set (see mapping.py HEADER_TARGET_FIELDS /
-# LINE_SUBFIELDS): D01B INVOIC's simplified structure here doesn't have an
-# obvious home for full addresses, payment terms/means, or tax breakdown,
-# so those are reported as "not representable" rather than guessed at.
-EDIFACT_SUPPORTED_HEADER_FIELDS = {"invoice_id", "issue_date", "invoice_type_code", "currency", "payable_amount"}
-EDIFACT_SUPPORTED_LINE_FIELDS = {"item_name", "item_description", "quantity", "price_amount", "line_extension_amount"}
+# Canonical fields (see mapping.py) this builder has a place for. Addresses,
+# references and payment terms are left out of this simplified D01B INVOIC and
+# reported as "not representable" rather than guessed at.
+SUPPORTED_HEADER_FIELDS = {
+    "invoice_id",
+    "issue_date",
+    "invoice_type_code",
+    "currency",
+    "supplier_name",
+    "customer_name",
+    "tax_exclusive_amount",
+    "tax_total_amount",
+    "tax_category_id",
+    "tax_percent",
+    "payable_amount",
+}
+SUPPORTED_LINE_FIELDS = {
+    "item_name",
+    "item_description",
+    "quantity",
+    "price_amount",
+    "line_extension_amount",
+    "tax_category_id",
+    "tax_percent",
+}
 
 
 def _iso_to_ccyymmdd(value: str) -> str:
@@ -345,53 +436,41 @@ def _iso_to_ccyymmdd(value: str) -> str:
 
 
 def build_edifact_invoic(header: dict, lines: list[dict]) -> tuple[str, list[str]]:
-    """Builds a D01B INVOIC message from canonical header/line field
-    dicts (the same shape mapping.py resolves from any source format).
-    Returns (text, notes). Which requested fields have no EDIFACT home
-    here is reported centrally by mapping.py's _build_target (computed
-    before line dicts get their defaults filled in) rather than by this
-    function, so a field the caller never even asked for doesn't show up
-    as "dropped"."""
-    notes: list[str] = []
-
-    invoice_id = header.get("invoice_id", "")
-    issue_date = _iso_to_ccyymmdd(header.get("issue_date", ""))
-    invoice_type_code = header.get("invoice_type_code") or "380"
-    supplier_name = header.get("supplier_name", "")
-    customer_name = header.get("customer_name", "")
-
+    """Builds a D01B INVOIC message from canonical header/line dicts.
+    Returns (text, notes)."""
+    totals = resolve_totals(header, lines)
     rows: list[tuple[str, list[list[str]]]] = [
         ("UNH", [["1"], ["INVOIC", "D", "01B", "UN"]]),
-        ("BGM", [[invoice_type_code], [invoice_id]]),
-        ("DTM", [["137", issue_date, "102"]]),
-        ("NAD", [["SU"], ["", "", "9"], [""], [supplier_name]]),
-        ("NAD", [["BY"], ["", "", "9"], [""], [customer_name]]),
+        ("BGM", [[header.get("invoice_type_code") or "380"], [header["invoice_id"]]]),
+        ("DTM", [["137", _iso_to_ccyymmdd(header["issue_date"]), "102"]]),
+        ("NAD", [["SU"], ["", "", "9"], [""], [header["supplier_name"]]]),
+        ("NAD", [["BY"], ["", "", "9"], [""], [header["customer_name"]]]),
+        ("CUX", [["2", header.get("currency") or "EUR", "4"]]),
     ]
-
-    total = 0.0
-    for i, line in enumerate(lines, start=1):
-        item_name = line.get("item_name", f"Line {i}")
-        description = line.get("item_description", item_name)
-        quantity = line.get("quantity", "1")
-        price = line.get("price_amount", "0.00")
-        amount_str = line.get("line_extension_amount", "0.00")
-        try:
-            total += float(amount_str)
-        except ValueError:
-            pass
-
+    for i, line in enumerate(totals.lines, start=1):
         rows += [
-            ("LIN", [[str(i)], [""], [item_name, "EN"]]),
-            ("IMD", [["F"], [""], ["", "", "", description]]),
-            ("QTY", [["47", str(quantity)]]),
-            ("PRI", [["AAA", str(price)]]),
-            ("MOA", [["203", str(amount_str)]]),
+            ("LIN", [[str(i)], [""], [line["item_name"], "EN"]]),
+            ("IMD", [["F"], [""], ["", "", "", line.get("item_description") or line["item_name"]]]),
+            ("QTY", [["47", str(line["quantity"])]]),
+            ("MOA", [["203", str(line["line_extension_amount"])]]),
+            ("PRI", [["AAA", str(line["price_amount"])]]),
+            _tax_row(line["tax_percent"], line["tax_category_id"]),
         ]
+    rows += [
+        ("UNS", [["S"]]),
+        ("MOA", [["79", totals.net]]),
+        ("MOA", [["77", totals.payable]]),
+        ("MOA", [["176", totals.tax]]),
+    ]
+    for group in totals.tax_groups:
+        rows += [
+            _tax_row(group.percent, group.category),
+            ("MOA", [["125", group.taxable]]),
+            ("MOA", [["124", group.tax]]),
+        ]
+    rows.append(("UNT", [[str(len(rows) + 1)], ["1"]]))
+    return write_segments(rows), totals.notes
 
-    rows.append(("UNS", [["S"]]))
-    payable_amount = header.get("payable_amount") or f"{total:.2f}"
-    rows.append(("MOA", [["77", str(payable_amount)]]))
-    body_count = len(rows) + 1
-    rows.append(("UNT", [[str(body_count)], ["1"]]))
 
-    return write_segments(rows), notes
+def _tax_row(percent: str, category: str) -> tuple[str, list[list[str]]]:
+    return ("TAX", [["7"], ["VAT"], [""], [""], ["", "", "", percent], [category]])

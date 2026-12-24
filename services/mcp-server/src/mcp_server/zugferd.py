@@ -12,14 +12,14 @@ import datetime
 import io
 
 from facturx import generate_cii_xml, generate_from_binary, get_xml_from_pdf
-from facturx.facturx import xml_check_xsd
+from facturx.facturx import get_level, xml_check_xsd
 from lxml import etree
 from pypdf import PdfWriter
 
-from mcp_server.ubl import Finding
-
-DEFAULT_TAX_CATEGORY = "S"
-DEFAULT_TAX_PERCENT = "0"
+from mcp_server.findings import Finding, has_errors
+from mcp_server.rules import check_facturx
+from mcp_server.safe_xml import parse_xml
+from mcp_server.totals import money, resolve_totals, to_decimal
 
 # Hardened parser: no DTD loading, no entity resolution, no network —
 # same XXE/entity-expansion protections as defusedxml, but returns an
@@ -37,16 +37,23 @@ def _safe_parse(xml_text: str) -> etree._Element:
 
 def validate_cii(xml_text: str) -> list[Finding]:
     try:
+        parse_xml(xml_text)  # rejects DTDs, which matters for the rules check below
         root = _safe_parse(xml_text)
-    except Exception as exc:  # noqa: BLE001
-        return [Finding("error", "not-well-formed", f"XML is not well-formed: {exc}")]
+    except (ValueError, etree.XMLSyntaxError) as exc:
+        return [Finding("error", "not-well-formed", str(exc))]
 
     try:
         xml_check_xsd(root, flavor="factur-x", level="autodetect")
     except Exception as exc:  # noqa: BLE001 - factur-x raises on invalid
         return [Finding("error", "schema-violation", str(exc))]
 
-    return [Finding("info", "ok", "schema validation passed (Factur-X/ZUGFeRD CII, EN16931)")]
+    level = get_level(root, "factur-x")
+    findings = check_facturx(xml_text, level)
+    if not has_errors(findings):
+        findings.append(
+            Finding("info", "ok", f"schema and business rules passed (Factur-X/ZUGFeRD CII, {level} profile)")
+        )
+    return findings
 
 
 class UnreadablePdfError(ValueError):
@@ -83,160 +90,90 @@ def _parse_date(value: str) -> datetime.date | None:
     return None
 
 
-def _to_float(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-# CII (EN16931, via the factur-x library) fields this builder knows how to
-# place, mapped from the same canonical field set used for UBL/EDIFACT (see
-# mapping.py HEADER_TARGET_FIELDS / LINE_SUBFIELDS). Everything else silently
-# has no representation attempted — `canonical_to_cii_data_dict` only ever
-# reads the keys listed below, so unmapped canonical fields are naturally
-# dropped (reported by the caller, which knows the full set that was asked for).
-CII_SUPPORTED_HEADER_FIELDS = {
-    "invoice_id",
-    "issue_date",
-    "due_date",
-    "invoice_type_code",
-    "currency",
-    "order_reference",
-    "contract_reference",
-    "payment_means_code",
-    "payment_id",
-    "supplier_name",
-    "supplier_street",
-    "supplier_city",
-    "supplier_postal_zone",
-    "supplier_country_code",
-    "supplier_tax_id",
-    "customer_name",
-    "customer_street",
-    "customer_city",
-    "customer_postal_zone",
-    "customer_country_code",
-    "customer_tax_id",
-    "tax_exclusive_amount",
-    "tax_inclusive_amount",
-    "tax_total_amount",
-    "tax_category_id",
-    "tax_percent",
-    "payable_amount",
+# Canonical fields (see mapping.py) that have a business term in EN 16931 CII.
+_OPTIONAL_TERMS = {
+    "buyer_reference": "BT-10",
+    "contract_reference": "BT-12",
+    "order_reference": "BT-13",
+    "payment_terms_note": "BT-20",
+    "supplier_tax_id": "BT-31",
+    "supplier_street": "BT-35",
+    "supplier_city": "BT-37",
+    "supplier_postal_zone": "BT-38",
+    "supplier_email": "BT-43",
+    "customer_tax_id": "BT-48",
+    "customer_street": "BT-50",
+    "customer_city": "BT-52",
+    "customer_postal_zone": "BT-53",
+    "customer_email": "BT-58",
+    "payment_means_code": "BT-81",
+    "payment_id": "BT-83",
 }
-CII_SUPPORTED_LINE_FIELDS = {
-    "item_name",
-    "item_description",
-    "buyers_item_id",
-    "sellers_item_id",
-    "quantity",
-    "unit_code",
-    "price_amount",
-    "line_extension_amount",
-    "tax_category_id",
-    "tax_percent",
+_OPTIONAL_LINE_TERMS = {
+    "item_description": "BT-154",
+    "sellers_item_id": "BT-155",
+    "buyers_item_id": "BT-156",
 }
 
 
-def canonical_to_cii_data_dict(header: dict, lines: list[dict]) -> tuple[dict, list[str]]:
-    """Maps the canonical header/line field dicts (same shape used for
-    UBL/EDIFACT) into the BT-* keyed dict `generate_cii_xml` expects.
-    EN16931 requires several totals/tax fields that the canonical set
-    treats as optional (BT-106 line total, BT-109 tax-exclusive, BT-110
-    tax amount, BT-112 tax-inclusive, BT-115 payable, and at least one
-    BG-23 tax subtotal) — these get computed from whatever line amounts
-    and tax rate *are* present rather than left absent, the same
-    "derive a sane default, note it" approach used elsewhere (e.g.
-    map_edifact_invoic_to_ubl deriving price from amount/quantity)."""
-    notes: list[str] = []
+def _number(value) -> str:
+    """Two decimals if it's a number; otherwise untouched, for the schema to reject."""
+    number = to_decimal(value)
+    return str(value) if number is None else money(number)
 
-    net_total = 0.0
-    cii_lines = []
-    for i, line in enumerate(lines, start=1):
-        amount = _to_float(line.get("line_extension_amount"))
-        net_total += amount
-        cii_lines.append(
-            {
-                "BT-126": str(line.get("id", i)),
-                "BT-153": line.get("item_name", f"Line {i}"),
-                **({"BT-154": line["item_description"]} if line.get("item_description") else {}),
-                "BT-146": str(line.get("price_amount", amount)),
-                "BT-129": str(line.get("quantity", "1")),
-                "BT-130": line.get("unit_code", "EA"),
-                "BT-131": f"{amount:.2f}",
-                **({"BT-156": line["buyers_item_id"]} if line.get("buyers_item_id") else {}),
-                **({"BT-155": line["sellers_item_id"]} if line.get("sellers_item_id") else {}),
-                "BT-151": line.get("tax_category_id", DEFAULT_TAX_CATEGORY),
-                "BT-152": str(line.get("tax_percent", DEFAULT_TAX_PERCENT)),
-            }
-        )
 
-    tax_exclusive = _to_float(header.get("tax_exclusive_amount"), net_total)
-    tax_percent = header.get("tax_percent") or (lines[0].get("tax_percent") if lines else None) or DEFAULT_TAX_PERCENT
-    tax_total = _to_float(header.get("tax_total_amount"), tax_exclusive * _to_float(tax_percent) / 100)
-    tax_inclusive = _to_float(header.get("tax_inclusive_amount"), tax_exclusive + tax_total)
-    payable = header.get("payable_amount") or f"{tax_inclusive:.2f}"
-    tax_category = header.get("tax_category_id") or (lines[0].get("tax_category_id") if lines else None) or DEFAULT_TAX_CATEGORY
+def build(header: dict, lines: list[dict]) -> tuple[str, list[str]]:
+    """Builds EN 16931 CII XML from canonical header/line dicts.
+    Returns (xml, notes)."""
+    totals = resolve_totals(header, lines)
+    currency = header.get("currency") or "EUR"
+    issue_date = _parse_date(header["issue_date"])
+    if issue_date is None:
+        raise ValueError(f"issue_date {header['issue_date']!r} is not a date (expected YYYY-MM-DD)")
 
-    issue_date = _parse_date(header.get("issue_date", "")) or datetime.date.today()
-    due_date = _parse_date(header.get("due_date", "")) if header.get("due_date") else None
-
-    data_dict: dict = {
+    data: dict = {
         "BT-24": None,
-        "BT-1": header.get("invoice_id", ""),
+        "BT-1": header["invoice_id"],
         "BT-2": issue_date,
         "BT-3": header.get("invoice_type_code") or "380",
-        "BT-5": header.get("currency") or "EUR",
+        "BT-5": currency,
         "BT-72": issue_date,
-        "BT-27": header.get("supplier_name", ""),
+        "BT-27": header["supplier_name"],
         "BT-40": header.get("supplier_country_code") or "XX",
-        "BT-44": header.get("customer_name", ""),
+        "BT-44": header["customer_name"],
         "BT-55": header.get("customer_country_code") or "XX",
-        "BT-106": f"{net_total:.2f}",
-        "BT-109": f"{tax_exclusive:.2f}",
-        "BT-110": f"{tax_total:.2f}",
-        "BT-110-1": header.get("currency") or "EUR",
-        "BT-112": f"{tax_inclusive:.2f}",
-        "BT-115": str(payable),
+        "BT-106": totals.net,
+        "BT-109": _number(totals.tax_exclusive),
+        "BT-110": _number(totals.tax),
+        "BT-110-1": currency,
+        "BT-112": _number(totals.tax_inclusive),
+        "BT-115": _number(totals.payable),
         "BG-23": [
-            {
-                "BT-116": f"{tax_exclusive:.2f}",
-                "BT-117": f"{tax_total:.2f}",
-                "BT-118": tax_category,
-                "BT-119": str(tax_percent),
-            }
+            {"BT-116": g.taxable, "BT-117": g.tax, "BT-118": g.category, "BT-119": g.percent}
+            for g in totals.tax_groups
         ],
-        "BG-25": cii_lines,
+        "BG-25": [
+            {
+                "BT-126": str(line.get("id", number)),
+                "BT-153": line["item_name"],
+                "BT-146": str(line["price_amount"]),
+                "BT-129": str(line["quantity"]),
+                "BT-130": line["unit_code"],
+                "BT-131": _number(line["line_extension_amount"]),
+                "BT-151": line["tax_category_id"],
+                "BT-152": line["tax_percent"],
+                **{term: line[f] for f, term in _OPTIONAL_LINE_TERMS.items() if line.get(f)},
+            }
+            for number, line in enumerate(totals.lines, start=1)
+        ],
+        **{term: header[f] for f, term in _OPTIONAL_TERMS.items() if header.get(f)},
     }
-    if due_date:
-        data_dict["BT-9"] = due_date
-    if header.get("order_reference"):
-        data_dict["BT-13"] = header["order_reference"]
-    if header.get("contract_reference"):
-        data_dict["BT-12"] = header["contract_reference"]
-    if header.get("payment_means_code"):
-        data_dict["BT-81"] = header["payment_means_code"]
-    if header.get("payment_id"):
-        data_dict["BT-82"] = header["payment_id"]
-    if header.get("supplier_street"):
-        data_dict["BT-35"] = header["supplier_street"]
-    if header.get("supplier_city"):
-        data_dict["BT-37"] = header["supplier_city"]
-    if header.get("supplier_postal_zone"):
-        data_dict["BT-38"] = header["supplier_postal_zone"]
-    if header.get("supplier_tax_id"):
-        data_dict["BT-31"] = header["supplier_tax_id"]
-    if header.get("customer_street"):
-        data_dict["BT-50"] = header["customer_street"]
-    if header.get("customer_city"):
-        data_dict["BT-52"] = header["customer_city"]
-    if header.get("customer_postal_zone"):
-        data_dict["BT-53"] = header["customer_postal_zone"]
-    if header.get("customer_tax_id"):
-        data_dict["BT-48"] = header["customer_tax_id"]
-
-    return data_dict, notes
+    if header.get("due_date"):
+        due_date = _parse_date(header["due_date"])
+        if due_date is None:
+            raise ValueError(f"due_date {header['due_date']!r} is not a date (expected YYYY-MM-DD)")
+        data["BT-9"] = due_date
+    return build_cii_xml(data), totals.notes
 
 
 def assemble_pdf(cii_xml_text: str) -> bytes:

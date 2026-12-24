@@ -1,154 +1,73 @@
-"""Synthetic test-invoice generation — Faker-sourced fictional data only.
+"""Synthetic test-invoice generation — Faker-sourced fictional data only,
+never seeded from real values. `seed` makes the random choices repeatable;
+dates stay relative to today so generated invoices are never in the future.
 
-Never seeded from real payload values (see docs/architecture.md Phase 5
-note and the original brief: "no real customer data"). `seed` controls
-Faker's RNG for reproducible fixtures, not any real-world source data.
+One fictional invoice, rendered by the same builders the mapping tools use.
 """
+
+import datetime
+from decimal import Decimal
 
 from faker import Faker
 
-from mcp_server.edifact import write_segments
-from mcp_server.ubl import InvoiceFields, build_invoice_xml
-from mcp_server.zugferd import assemble_pdf, build_cii_xml
+from mcp_server.formats import FORMATS
+from mcp_server.totals import money
 
 
-def _fake(seed: int | None) -> Faker:
-    f = Faker()
+def synthetic_invoice(text_format: str, seed: int | None, num_lines: int) -> tuple[dict, list[dict]]:
+    fake = Faker()
     if seed is not None:
-        Faker.seed(seed)
-    return f
+        fake.seed_instance(seed)
+    turkish = text_format == "ubl-tr"
+    issued = datetime.date.today() - datetime.timedelta(days=fake.random_int(0, 60))
+    number = fake.random_int(10000, 99999)
 
+    def tax_id() -> str:
+        digits = "".join(str(fake.random_int(1, 9)) for _ in range(10 if turkish else 9))
+        return digits if turkish else f"DE{digits}"
 
-def generate_synthetic_edifact_invoic(seed: int | None = None, num_lines: int = 2) -> str:
-    fake = _fake(seed)
-
-    invoice_number = str(fake.random_int(min=10000, max=99999))
-    issue_date = fake.date_this_year().strftime("%Y%m%d")
-    supplier_id = str(fake.random_int(min=1000, max=9999))
-    buyer_id = str(fake.random_int(min=1000, max=9999))
-
-    rows: list[tuple[str, list[list[str]]]] = [
-        ("UNH", [["1"], ["INVOIC", "D", "01B", "UN"]]),
-        ("BGM", [["380"], [invoice_number]]),
-        ("DTM", [["137", issue_date, "102"]]),
-        ("NAD", [["SU"], [supplier_id, "", "9"], [""], [fake.company()]]),
-        ("NAD", [["BY"], [buyer_id, "", "9"], [""], [fake.company()]]),
-    ]
-
-    total = 0.0
-    for i in range(1, num_lines + 1):
-        qty = fake.random_int(min=1, max=50)
-        price = round(fake.pyfloat(min_value=1, max_value=500, right_digits=2), 2)
-        amount = round(qty * price, 2)
-        total += amount
-        rows += [
-            ("LIN", [[str(i)], [""], [fake.word().upper(), "EN"]]),
-            ("IMD", [["F"], [""], ["", "", "", fake.catch_phrase()]]),
-            ("QTY", [["47", str(qty)]]),
-            ("PRI", [["AAA", f"{price:.2f}"]]),
-            ("MOA", [["203", f"{amount:.2f}"]]),
-        ]
-
-    rows.append(("UNS", [["S"]]))  # Section Control: marks detail -> summary transition
-    rows.append(("MOA", [["77", f"{total:.2f}"]]))
-    body_count = len(rows) + 1  # +1 for UNT itself, matching this module's own validator convention
-    rows.append(("UNT", [[str(body_count)], ["1"]]))
-
-    return write_segments(rows)
-
-
-def generate_synthetic_ubl_invoice(seed: int | None = None, num_lines: int = 2) -> str:
-    fake = _fake(seed)
-
-    lines = []
-    total = 0.0
-    for i in range(1, num_lines + 1):
-        qty = fake.random_int(min=1, max=50)
-        price = round(fake.pyfloat(min_value=1, max_value=500, right_digits=2), 2)
-        amount = round(qty * price, 2)
-        total += amount
-        lines.append(
-            {
-                "id": i,
-                "quantity": qty,
-                "unit_code": "EA",
-                "line_extension_amount": f"{amount:.2f}",
-                "item_name": fake.catch_phrase(),
-                "price_amount": f"{price:.2f}",
-            }
-        )
-
-    fields = InvoiceFields(
-        invoice_id=str(fake.random_int(min=10000, max=99999)),
-        issue_date=fake.date_this_year().isoformat(),
-        currency=fake.random_element(elements=("EUR", "USD", "GBP")),
-        invoice_type_code="380",
-        supplier_name=fake.company(),
-        customer_name=fake.company(),
-        payable_amount=f"{total:.2f}",
-        lines=lines,
-    )
-    return build_invoice_xml(fields)
-
-
-VAT_RATE = 19  # fixed test rate — synthetic data, not a real jurisdiction lookup
-
-
-def generate_synthetic_zugferd_invoice(
-    seed: int | None = None, num_lines: int = 2
-) -> tuple[str, bytes]:
-    """Returns (cii_xml_text, pdf_bytes) — a Factur-X/ZUGFeRD (EN16931
-    level) invoice with the CII XML embedded in a minimal PDF/A-3
-    carrier. See zugferd.py for the "blank visual layer" scope note."""
-    fake = _fake(seed)
-    issue_date = fake.date_this_year()
-
-    lines = []
-    net_total = 0.0
-    for i in range(1, num_lines + 1):
-        qty = fake.random_int(min=1, max=50)
-        price = round(fake.pyfloat(min_value=1, max_value=500, right_digits=2), 2)
-        amount = round(qty * price, 2)
-        net_total += amount
-        lines.append(
-            {
-                "BT-126": str(i),
-                "BT-153": fake.catch_phrase(),
-                "BT-146": f"{price:.2f}",
-                "BT-129": str(qty),
-                "BT-130": "EA",
-                "BT-131": f"{amount:.2f}",
-                "BT-151": "S",
-                "BT-152": str(VAT_RATE),
-            }
-        )
-
-    tax_amount = round(net_total * VAT_RATE / 100, 2)
-    grand_total = round(net_total + tax_amount, 2)
-
-    data_dict = {
-        "BT-24": None,
-        "BT-1": str(fake.random_int(min=10000, max=99999)),
-        "BT-2": issue_date,
-        "BT-3": "380",
-        "BT-5": "EUR",
-        "BT-72": issue_date,
-        "BT-27": fake.company(),
-        "BT-40": "DE",
-        "BT-44": fake.company(),
-        "BT-55": fake.random_element(elements=("DE", "FR", "NL", "BE")),
-        "BT-106": f"{net_total:.2f}",
-        "BT-109": f"{net_total:.2f}",
-        "BT-110": f"{tax_amount:.2f}",
-        "BT-110-1": "EUR",
-        "BT-112": f"{grand_total:.2f}",
-        "BT-115": f"{grand_total:.2f}",
-        "BG-23": [
-            {"BT-116": f"{net_total:.2f}", "BT-117": f"{tax_amount:.2f}", "BT-118": "S", "BT-119": str(VAT_RATE)}
-        ],
-        "BG-25": lines,
+    country, currency, vat = ("TR", "TRY", "20") if turkish else ("DE", "EUR", "19")
+    header = {
+        "invoice_id": f"SYN{issued.year}{number:09d}" if turkish else str(number),
+        "issue_date": issued.isoformat(),
+        "due_date": (issued + datetime.timedelta(days=30)).isoformat(),
+        "currency": currency,
+        "order_reference": f"PO-{fake.random_int(1000, 9999)}",
+        "tax_percent": vat,
     }
+    for party in ("supplier", "customer"):
+        header |= {
+            f"{party}_name": fake.company(),
+            f"{party}_street": fake.street_address(),
+            f"{party}_city": fake.city(),
+            f"{party}_postal_zone": f"{fake.random_int(10000, 99999)}",
+            f"{party}_country_code": country,
+            f"{party}_tax_id": tax_id(),
+            f"{party}_email": f"billing@{fake.domain_word()}.example",
+        }
 
-    xml_text = build_cii_xml(data_dict, level="en16931")
-    pdf_bytes = assemble_pdf(xml_text)
-    return xml_text, pdf_bytes
+    lines = []
+    for _ in range(num_lines):
+        quantity = fake.random_int(1, 50)
+        price = Decimal(fake.random_int(100, 50000)) / 100
+        lines.append(
+            {
+                "item_name": fake.catch_phrase(),
+                "sellers_item_id": f"ART-{fake.random_int(100, 999)}",
+                "quantity": str(quantity),
+                "unit_code": "EA",
+                "price_amount": money(price),
+                "line_extension_amount": money(quantity * price),
+            }
+        )
+
+    supported = FORMATS[text_format]
+    return (
+        {k: v for k, v in header.items() if k in supported.header_fields},
+        [{k: v for k, v in line.items() if k in supported.line_fields | {"unit_code"}} for line in lines],
+    )
+
+
+def generate(text_format: str, seed: int | None = None, num_lines: int = 2) -> str:
+    text, _notes = FORMATS[text_format].build(*synthetic_invoice(text_format, seed, num_lines))
+    return text

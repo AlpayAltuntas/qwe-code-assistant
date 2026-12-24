@@ -1,12 +1,12 @@
 import pytest
 
 from mcp_server.edifact import group_segments, tokenize, validate_structure, write_segments
-from mcp_server.synth import generate_synthetic_edifact_invoic
+from mcp_server.synth import generate
 
 
 @pytest.fixture
 def invoice():
-    return generate_synthetic_edifact_invoic(seed=1, num_lines=2)
+    return generate("edifact", seed=1, num_lines=2)
 
 
 def codes(text):
@@ -28,7 +28,8 @@ def test_una_overrides_separators():
 def test_line_groups_stop_at_summary_section(invoice):
     header, groups = group_segments(tokenize(invoice).segments)
     assert [g[0].tag for g in groups] == ["LIN", "LIN"]
-    assert [s.tag for s in header[-3:]] == ["UNS", "MOA", "UNT"]
+    summary = [s.tag for s in header]
+    assert summary[summary.index("UNS") :][:2] == ["UNS", "MOA"]
 
 
 def test_valid_invoice_has_no_errors(invoice):
@@ -49,3 +50,22 @@ def test_valid_invoice_has_no_errors(invoice):
 def test_structural_errors_are_detected(invoice, old, new, code):
     assert old in invoice
     assert code in codes(invoice.replace(old, new, 1))
+
+
+@pytest.mark.parametrize(
+    "tag, code",
+    [("MOA+203", "line-amount-mismatch"), ("MOA+79", "net-total-mismatch"), ("MOA+77", "total-mismatch")],
+)
+def test_wrong_amounts_are_detected(invoice, tag, code):
+    assert f"{tag}:" in invoice
+    assert code in codes(invoice.replace(f"{tag}:", f"{tag}:9", 1))
+
+
+def test_price_basis_quantity_is_honoured():
+    lines = "LIN+1'QTY+47:200'MOA+203:10.00'PRI+AAA:5:::100'UNS+S'MOA+77:10.00'"
+    assert codes(f"UNH+1+INVOIC:D:01B:UN'BGM+380+1'{lines}UNT+9+1'") == set()
+
+
+def test_allowances_suspend_total_checks(invoice):
+    with_allowance = invoice.replace("UNS+S'", "ALC+A'UNS+S'").replace("MOA+77:", "MOA+77:9")
+    assert "total-mismatch" not in codes(with_allowance)

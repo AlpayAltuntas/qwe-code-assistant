@@ -1,13 +1,13 @@
 import pytest
 
 from mcp_server import server
-from mcp_server.config import UBL_INVOICE_XSD
+from mcp_server.config import UBL_INVOICE_XSD, UBL_TR_INVOICE_XSD, UBL_TR_SCHEMATRON
 
 
 def pytest_configure(config):
     # Schemas are gitignored; skipping would hide most of the suite.
-    if not UBL_INVOICE_XSD.exists():
-        pytest.exit("UBL schemas missing: run `uv run mcp-fetch-schemas` first", returncode=2)
+    if not all(p.exists() for p in (UBL_INVOICE_XSD, UBL_TR_INVOICE_XSD, UBL_TR_SCHEMATRON)):
+        pytest.exit("schemas missing: run `uv run mcp-fetch-schemas` first", returncode=2)
 
 
 @pytest.fixture(autouse=True)

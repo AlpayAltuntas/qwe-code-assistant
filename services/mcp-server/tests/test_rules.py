@@ -1,0 +1,113 @@
+"""Official rule sets, the Schematron compiler, and totals derivation."""
+
+import re
+
+import pytest
+
+from mcp_server.formats import FORMATS
+from mcp_server.schematron import compile_schematron
+from mcp_server.synth import generate
+from mcp_server.totals import resolve_totals
+
+
+def errors(fmt, text):
+    return {f.code for f in FORMATS[fmt].validate(text) if f.level == "error"}
+
+
+def edit(text, pattern, replacement):
+    changed, count = re.subn(pattern, replacement, text, count=1)
+    assert count == 1
+    return changed
+
+
+@pytest.mark.parametrize(
+    "pattern, replacement, code",
+    [
+        (r"<cbc:CustomizationID>TR1.2", "<cbc:CustomizationID>TR9", "CustomizationIDCheck"),
+        (r"<cbc:ID>SYN", "<cbc:ID>X", "InvoiceIDCheck"),
+        (r"<cbc:IssueDate>\d{4}", "<cbc:IssueDate>2999", "TimeCheck"),
+        (r">SATIS<", ">NOPE<", "InvoiceTypeCodeCheck"),
+        (r'currencyID="TRY"', 'currencyID="ZZZ"', "GeneralCurrencyIDCheck"),
+        (r'unitCode="EA"', 'unitCode="NOPE"', "GeneralUnitCodeCheck"),
+        (r"(<cbc:TaxTypeCode>)0015", r"\g<1>9999", "TaxTypeCheck"),
+    ],
+)
+def test_ubl_tr_rules_are_enforced(pattern, replacement, code):
+    text = generate("ubl-tr", seed=1)
+    assert errors("ubl-tr", text) == set()
+    assert code in errors("ubl-tr", edit(text, pattern, replacement))
+
+
+def test_ubl_tr_earchive_profile_is_recognised():
+    text = generate("ubl-tr", seed=1).replace("TEMELFATURA", "EARSIVFATURA")
+    assert "ProfileIDCheck" not in errors("ubl-tr", text)
+
+
+def test_turkish_document_submitted_as_ubl_gets_turkish_rules():
+    codes = [f.code for f in FORMATS["ubl"].validate(generate("ubl-tr", seed=1))]
+    assert sorted(codes) == ["ok", "unsigned"]
+
+
+def test_zero_rated_ubl_tr_needs_an_exemption_reason():
+    header = {
+        "invoice_id": "ABC2026000000001",
+        "issue_date": "2026-01-02",
+        **{f"supplier_{k}": v for k, v in {"name": "A", "city": "Ankara", "tax_id": "1234567890"}.items()},
+        **{f"customer_{k}": v for k, v in {"name": "Ada Can", "city": "Ankara", "tax_id": "12345678901"}.items()},
+    }
+    line = {"item_name": "X", "quantity": "1", "unit_code": "EA", "price_amount": "1", "line_extension_amount": "1"}
+    text, _ = FORMATS["ubl-tr"].build(header, [line])
+    assert errors("ubl-tr", text) == {"TaxExemptionReasonCheck"}
+
+
+def test_repeated_rule_failures_are_merged():
+    text = generate("ubl", seed=1, num_lines=3).replace("<cbc:Percent>19</cbc:Percent>", "<cbc:Percent>0</cbc:Percent>")
+    findings = [f for f in FORMATS["ubl"].validate(text) if f.code == "BR-S-05"]
+    assert len(findings) == 1
+    assert "(3 places)" in findings[0].message
+
+
+def test_schematron_rules_outside_a_pattern_are_compiled(tmp_path):
+    path = tmp_path / "rules.xml"
+    path.write_text(
+        '<schema xmlns="http://purl.oclc.org/dsdl/schematron">'
+        '<rule context="loose"><assert test="b">text</assert></rule></schema>'
+    )
+    assert 'match="loose"' in compile_schematron(path)
+
+
+def test_unsupported_schematron_is_refused(tmp_path):
+    path = tmp_path / "rules.xml"
+    path.write_text(
+        '<schema xmlns="http://purl.oclc.org/dsdl/schematron"><pattern><rule context="a">'
+        '<report test="b">text</report></rule></pattern></schema>'
+    )
+    with pytest.raises(ValueError, match="unsupported"):
+        compile_schematron(path)
+
+
+def line(amount, **extra):
+    return {"line_extension_amount": amount, **extra}
+
+
+def test_totals_are_grouped_by_tax_rate():
+    totals = resolve_totals({}, [line("100", tax_percent="19"), line("10", tax_percent="7.0"), line("5", tax_percent="19")])
+    assert [(g.percent, g.taxable, g.tax) for g in totals.tax_groups] == [("19", "105.00", "19.95"), ("7", "10.00", "0.70")]
+    assert (totals.net, totals.tax, totals.tax_inclusive, totals.payable) == ("115.00", "20.65", "135.65", "135.65")
+
+
+def test_supplied_totals_are_kept_even_when_wrong():
+    totals = resolve_totals({"payable_amount": "1"}, [line("100", tax_percent="19")])
+    assert (totals.payable, totals.tax_inclusive) == ("1", "119.00")
+
+
+def test_tax_rate_is_derived_from_the_tax_total():
+    totals = resolve_totals({"tax_total_amount": "19"}, [line("100")])
+    assert totals.lines[0]["tax_percent"] == "19"
+    assert "derived" in totals.notes[0]
+
+
+def test_missing_tax_rate_is_noted():
+    totals = resolve_totals({}, [line("100")])
+    assert totals.lines[0]["tax_category_id"] == "Z"
+    assert "zero-rated" in totals.notes[0]

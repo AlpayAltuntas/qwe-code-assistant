@@ -15,27 +15,23 @@ diff/apply UI, not this service).
 import re
 from dataclasses import dataclass, field
 
-import defusedxml.ElementTree as safe_ET
-
-from mcp_server import ir, xmlmap
-from mcp_server.edifact import EDIFACT_SUPPORTED_HEADER_FIELDS, EDIFACT_SUPPORTED_LINE_FIELDS, LINE_GROUP_IR_TAG
-from mcp_server.edifact import ParseResult, SEGMENT_DESCRIPTIONS, build_edifact_invoic
-from mcp_server.edifact import to_ir as edifact_to_ir
-from mcp_server.edifact import tokenize as edifact_tokenize
-from mcp_server.ubl import InvoiceFields, build_invoice_xml
-from mcp_server.zugferd import CII_SUPPORTED_HEADER_FIELDS, CII_SUPPORTED_LINE_FIELDS
-from mcp_server.zugferd import build_cii_xml, canonical_to_cii_data_dict
+from mcp_server import ir, ubl
+from mcp_server.edifact import ParseResult
+from mcp_server.formats import FORMATS
+from mcp_server.totals import money, to_decimal
 
 NAD_QUALIFIER_TO_ROLE = {"SU": "supplier", "BY": "buyer", "SE": "seller"}
 MOA_TOTAL_QUALIFIERS = {"77", "128", "9"}  # invoice/payable total (best-effort, see module docstring)
 MOA_LINE_QUALIFIER = "203"  # line item amount
+MOA_TAX_QUALIFIER = "176"  # message total tax
+MOA_DERIVED_QUALIFIERS = {"79", "124", "125"}  # net total and tax breakdown: recomputed from the lines
 DTM_ISSUE_DATE_QUALIFIER = "137"
 QTY_INVOICED_QUALIFIER = "47"
 
 
 @dataclass
 class MappingResult:
-    fields: InvoiceFields | None
+    xml: str | None
     unmapped_segments: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -58,6 +54,7 @@ def map_edifact_invoic_to_ubl(result: ParseResult) -> MappingResult:
     supplier_name = ""
     customer_name = ""
     payable_amount = ""
+    tax_total_amount = ""
     lines: list[dict] = []
 
     current_line: dict | None = None
@@ -119,6 +116,10 @@ def map_edifact_invoic_to_ubl(result: ParseResult) -> MappingResult:
                 payable_amount = amount
             elif qualifier == MOA_LINE_QUALIFIER and current_line is not None:
                 current_line["line_extension_amount"] = amount
+            elif qualifier == MOA_TAX_QUALIFIER:
+                tax_total_amount = amount
+            elif qualifier in MOA_DERIVED_QUALIFIERS:
+                pass
             else:
                 unmapped.append(seg.raw)
 
@@ -142,6 +143,15 @@ def map_edifact_invoic_to_ubl(result: ParseResult) -> MappingResult:
         elif tag == "PRI" and current_line is not None and els and els[0] and len(els[0]) > 1:
             current_line["price_amount"] = els[0][1]
 
+        elif tag == "UNS":
+            flush_line()  # detail section ends here: what follows is about the whole invoice
+
+        elif tag == "TAX" and len(els) > 4 and len(els[4]) > 3:
+            if current_line is not None:
+                current_line["tax_percent"] = els[4][3]
+                if len(els) > 5 and els[5][0]:
+                    current_line["tax_category_id"] = els[5][0]
+
         elif tag in ("UNH", "UNT", "UNB", "UNZ", "CUX"):
             if tag == "CUX" and els and els[0] and len(els[0]) > 1:
                 currency = els[0][1]
@@ -163,31 +173,32 @@ def map_edifact_invoic_to_ubl(result: ParseResult) -> MappingResult:
             if not val
         ]
         notes.append(f"could not build a complete UBL Invoice — missing: {', '.join(missing)}")
-        return MappingResult(fields=None, unmapped_segments=unmapped, notes=notes)
+        return MappingResult(xml=None, unmapped_segments=unmapped, notes=notes)
 
-    fields = InvoiceFields(
-        invoice_id=invoice_id,
-        issue_date=issue_date,
-        currency=currency,
-        invoice_type_code=invoice_type_code,
-        supplier_name=supplier_name,
-        customer_name=customer_name,
-        payable_amount=payable_amount or "0.00",
-        lines=lines,
-    )
-    return MappingResult(fields=fields, unmapped_segments=unmapped, notes=notes)
+    header = {
+        "invoice_id": invoice_id,
+        "issue_date": issue_date,
+        "currency": currency,
+        "invoice_type_code": invoice_type_code,
+        "supplier_name": supplier_name,
+        "customer_name": customer_name,
+        "payable_amount": payable_amount,
+        "tax_total_amount": tax_total_amount,
+    }
+    xml, build_notes = ubl.build(header, lines)
+    return MappingResult(xml=xml, unmapped_segments=unmapped, notes=notes + build_notes)
 
 
 # --- User-driven field mapping (Phase 6 mapping tool) -----------------------
 #
 # Unlike map_edifact_invoic_to_ubl above (a fixed, hardcoded correspondence
 # table), this lets a user specify their own source->target correspondences
-# for ANY of EDIFACT/UBL/CII in either direction, via the web UI, saved as
+# for any format in formats.py, in either direction, via the web UI, saved as
 # a reusable "mapping profile".
 #
-# Source references are addressed by tag/element-position (EDIFACT — see
-# edifact.group_segments) or by parent+tag position (UBL/CII XML — see
-# xmlmap.py) — occurrence-of-that-shape, not raw document position. Header
+# Source references are addressed by {parent_tag, tag, occurrence} in the
+# unified tree every format converts into (see ir.py), not by raw document
+# position. Header
 # fields are resolved against the message's header-scope content; line
 # fields are resolved against *every* detected line group using the same
 # relative address, producing one output line per group. That's what makes
@@ -202,106 +213,25 @@ def map_edifact_invoic_to_ubl(result: ParseResult) -> MappingResult:
 # code). Applied to a line target, the same constant is used for every
 # generated line.
 #
-# The canonical field vocabulary below (HEADER_TARGET_FIELDS/LINE_SUBFIELDS)
-# is shared across all three target formats — not every field has a home in
-# every format (EDIFACT's D01B INVOIC subset here doesn't carry full
-# addresses or tax breakdown, for instance); each build_* function reports
-# what it had to drop rather than silently discarding it. X12 and UBL-TR
-# aren't supported as either source or target — there's no parser for
-# either format in this service yet, a separate undertaking from
-# generalizing this mapping engine.
+# The canonical field vocabulary below is shared across all target formats.
+# Not every field has a home in every format; build_target reports what it had
+# to drop rather than silently discarding it.
 
-HEADER_TARGET_FIELDS = {
-    "invoice_id",
-    "issue_date",
-    "due_date",
-    "invoice_type_code",
-    "currency",
-    "buyer_reference",
-    "order_reference",
-    "contract_reference",
-    "payment_means_code",
-    "payment_id",
-    "payment_terms_note",
-    "supplier_name",
-    "supplier_street",
-    "supplier_city",
-    "supplier_postal_zone",
-    "supplier_country_code",
-    "supplier_tax_id",
-    "supplier_email",
-    "customer_name",
-    "customer_street",
-    "customer_city",
-    "customer_postal_zone",
-    "customer_country_code",
-    "customer_tax_id",
-    "customer_email",
-    "tax_exclusive_amount",
-    "tax_inclusive_amount",
-    "tax_total_amount",
-    "tax_category_id",
-    "tax_percent",
-    "payable_amount",
-}
+HEADER_TARGET_FIELDS = ubl.SUPPORTED_HEADER_FIELDS  # UBL has a place for every canonical field
+LINE_SUBFIELDS = ubl.SUPPORTED_LINE_FIELDS
 DATE_FIELDS = {"issue_date", "due_date"}
-LINE_SUBFIELDS = {
-    "item_name",
-    "item_description",
-    "buyers_item_id",
-    "sellers_item_id",
-    "quantity",
-    "unit_code",
-    "line_extension_amount",
-    "price_amount",
-    "tax_category_id",
-    "tax_percent",
-}
 _CCYYMMDD = re.compile(r"^\d{8}$")
 
 
-SOURCE_FORMATS = ("edifact", "ubl", "cii")
-TARGET_FORMATS = ("edifact", "ubl", "cii", "zugferd")
-
-# What each target format's builder actually has a home for — used to warn
-# about dropped fields *before* lines get their generic defaults filled in
-# (so a field the user never even tried to map doesn't get reported as
-# "dropped"). UBL supports the full canonical set; EDIFACT (this simplified
-# D01B builder) and CII (via the factur-x library) each support a subset —
-# see edifact.EDIFACT_SUPPORTED_*_FIELDS / zugferd.CII_SUPPORTED_*_FIELDS.
-TARGET_SUPPORTED_HEADER_FIELDS = {
-    "ubl": HEADER_TARGET_FIELDS,
-    "edifact": EDIFACT_SUPPORTED_HEADER_FIELDS | {"supplier_name", "customer_name"},
-    "cii": CII_SUPPORTED_HEADER_FIELDS,
-    "zugferd": CII_SUPPORTED_HEADER_FIELDS,
-}
-TARGET_SUPPORTED_LINE_FIELDS = {
-    "ubl": LINE_SUBFIELDS,
-    "edifact": EDIFACT_SUPPORTED_LINE_FIELDS,
-    "cii": CII_SUPPORTED_LINE_FIELDS,
-    "zugferd": CII_SUPPORTED_LINE_FIELDS,
-}
-
-
 def _build_scope_for_source(content: str, source_format: str) -> ir.Scope:
-    """The one place that knows how to turn each source format into the
-    unified IR and find its line-item groups within it — everything
-    downstream (field listing, value resolution) is truly format-agnostic
-    from here on, operating only on ir.Node/ir.Scope."""
-    if source_format == "edifact":
-        result: ParseResult = edifact_tokenize(content)
-        root = edifact_to_ir(result)
-        return ir.build_scope(root, LINE_GROUP_IR_TAG)
-    elif source_format in ("ubl", "cii"):
-        xml_root = safe_ET.fromstring(content)
-        root = xmlmap.to_ir(xml_root)
-        return ir.build_scope(root, xmlmap.LINE_CONTAINER_LOCAL_TAG[source_format])
-    else:
+    source = FORMATS.get(source_format)
+    if source is None:
         raise ValueError(f"unsupported source format: {source_format!r}")
+    return ir.build_scope(source.to_ir(content), source.line_tag)
 
 
-def _add_segment_descriptions(fields: list[dict]) -> list[dict]:
-    """EDIFACT's synthetic "e<i>.c<j>" tags are precise but meaningless
+def _add_segment_descriptions(fields: list[dict], descriptions: dict[str, str]) -> list[dict]:
+    """Segment formats' synthetic "e<i>.c<j>" tags are precise but meaningless
     to a human building a mapping — someone has to know that BGM's
     second element is the invoice number, not the first. Prefixing the
     segment's curated description (the same one parse_edi/validate show)
@@ -309,7 +239,7 @@ def _add_segment_descriptions(fields: list[dict]) -> list[dict]:
     element/component still isn't semantically named — a real EDIFACT
     schema of per-element meanings is out of scope for this pass."""
     for f in fields:
-        description = SEGMENT_DESCRIPTIONS.get(f["parent_tag"])
+        description = descriptions.get(f["parent_tag"])
         segment_label = f"{f['parent_tag']} ({description})" if description else f["parent_tag"]
         value = f["value"] or "(empty)"
         f["label"] = f"{segment_label} / {f['tag']}#{f['occurrence']} = {value}"
@@ -321,7 +251,7 @@ def describe_source_fields(content: str, source_format: str) -> dict:
     the whole message, minus line groups) and a line-item *template*
     (fields from the first detected line group only — one representative
     example, since every line group gets mapped the same relative way).
-    `source_format` is one of SOURCE_FORMATS. Every field — regardless of
+    `source_format` is a key of FORMATS. Every field — regardless of
     source format — is addressed uniformly as {parent_tag, tag,
     occurrence}; see ir.py for how EDIFACT's segment/element/component
     shape and XML's real nesting both convert into the same tree."""
@@ -330,9 +260,10 @@ def describe_source_fields(content: str, source_format: str) -> dict:
     line_template = (
         ir.flatten_fields(scope.line_group_leaves[0], scope.parent_map) if scope.line_group_leaves else []
     )
-    if source_format == "edifact":
-        header = _add_segment_descriptions(header)
-        line_template = _add_segment_descriptions(line_template)
+    descriptions = FORMATS[source_format].segment_descriptions
+    if descriptions:
+        header = _add_segment_descriptions(header, descriptions)
+        line_template = _add_segment_descriptions(line_template, descriptions)
     return {
         "header": header,
         "line_template": line_template,
@@ -411,93 +342,48 @@ def _resolve_values(content: str, source_format: str, field_mappings: list[dict]
     return header, lines, notes
 
 
+def _with_defaults(line: dict, number: int, notes: list[str]) -> dict:
+    line = {"id": str(number), "quantity": "1", "unit_code": "EA", "item_name": f"Line {number}", **line}
+    quantity = to_decimal(line["quantity"])
+    price, amount = line.get("price_amount"), line.get("line_extension_amount")
+    if not amount and price and quantity is not None and to_decimal(price) is not None:
+        line["line_extension_amount"] = money(quantity * to_decimal(price))
+        notes.append(f"line {number}: amount derived from quantity x price")
+    elif not price and amount and quantity and to_decimal(amount) is not None:
+        line["price_amount"] = money(to_decimal(amount) / quantity)
+        notes.append(f"line {number}: price derived from amount / quantity")
+    line["line_extension_amount"] = line.get("line_extension_amount") or "0.00"
+    line["price_amount"] = line.get("price_amount") or "0.00"
+    return line
+
+
 def build_target(header: dict, lines: list[dict], target_format: str) -> tuple[str | None, list[str]]:
     """Format-agnostic target construction from resolved canonical
-    header/line dicts. Returns (output_text, notes) — for
-    target_format='zugferd' this returns CII XML text; wrapping it into a
-    PDF/A-3 is the caller's job (server.py), consistent with how
-    generate_synthetic_invoice keeps PDF assembly out of this module."""
-    notes: list[str] = []
+    header/line dicts. Returns (output_text, notes)."""
+    target = FORMATS.get(target_format)
+    if target is None:
+        return None, [f"unsupported target format: {target_format!r}"]
 
     required = ["invoice_id", "issue_date", "supplier_name", "customer_name"]
     missing = [f for f in required if not header.get(f)]
     if not lines:
         missing.append("at least one line item")
     if missing:
-        notes.append(f"could not build output — missing: {', '.join(missing)}")
-        return None, notes
+        return None, [f"could not build output — missing: {', '.join(missing)}"]
 
-    supported_header = TARGET_SUPPORTED_HEADER_FIELDS.get(target_format, set())
-    unsupported_header = sorted(set(header) - supported_header)
-    if unsupported_header:
-        notes.append(f"not representable for target format {target_format!r}, dropped: {', '.join(unsupported_header)}")
-
-    supported_line = TARGET_SUPPORTED_LINE_FIELDS.get(target_format, set())
-    unsupported_line_fields: set[str] = set()
-    for line in lines:
-        unsupported_line_fields |= set(line) - supported_line - {"id"}
-    if unsupported_line_fields:
+    notes: list[str] = []
+    dropped = sorted(set(header) - target.header_fields)
+    if dropped:
+        notes.append(f"not representable for target format {target_format!r}, dropped: {', '.join(dropped)}")
+    dropped_line = sorted({name for line in lines for name in line} - target.line_fields - {"id"})
+    if dropped_line:
         notes.append(
-            f"line fields not representable for target format {target_format!r}, dropped: "
-            f"{', '.join(sorted(unsupported_line_fields))}"
+            f"line fields not representable for target format {target_format!r}, dropped: {', '.join(dropped_line)}"
         )
 
-    for idx, line in enumerate(lines):
-        line.setdefault("id", str(idx + 1))
-        line.setdefault("quantity", "1")
-        line.setdefault("unit_code", "EA")
-        line.setdefault("line_extension_amount", "0.00")
-        line.setdefault("item_name", f"Line {line['id']}")
-        line.setdefault("price_amount", line["line_extension_amount"])
-
-    if target_format == "ubl":
-        fields = InvoiceFields(
-            invoice_id=header["invoice_id"],
-            issue_date=header["issue_date"],
-            currency=header.get("currency", "EUR"),
-            invoice_type_code=header.get("invoice_type_code", "380"),
-            supplier_name=header["supplier_name"],
-            customer_name=header["customer_name"],
-            payable_amount=header.get("payable_amount", "0.00"),
-            lines=lines,
-            due_date=header.get("due_date"),
-            buyer_reference=header.get("buyer_reference"),
-            order_reference=header.get("order_reference"),
-            contract_reference=header.get("contract_reference"),
-            payment_means_code=header.get("payment_means_code"),
-            payment_id=header.get("payment_id"),
-            payment_terms_note=header.get("payment_terms_note"),
-            supplier_street=header.get("supplier_street"),
-            supplier_city=header.get("supplier_city"),
-            supplier_postal_zone=header.get("supplier_postal_zone"),
-            supplier_country_code=header.get("supplier_country_code"),
-            supplier_tax_id=header.get("supplier_tax_id"),
-            supplier_email=header.get("supplier_email"),
-            customer_street=header.get("customer_street"),
-            customer_city=header.get("customer_city"),
-            customer_postal_zone=header.get("customer_postal_zone"),
-            customer_country_code=header.get("customer_country_code"),
-            customer_tax_id=header.get("customer_tax_id"),
-            customer_email=header.get("customer_email"),
-            tax_exclusive_amount=header.get("tax_exclusive_amount"),
-            tax_inclusive_amount=header.get("tax_inclusive_amount"),
-            tax_total_amount=header.get("tax_total_amount"),
-            tax_category_id=header.get("tax_category_id"),
-            tax_percent=header.get("tax_percent"),
-        )
-        return build_invoice_xml(fields), notes
-
-    elif target_format == "edifact":
-        text, build_notes = build_edifact_invoic(header, lines)
-        return text, notes + build_notes
-
-    elif target_format in ("cii", "zugferd"):
-        data_dict, build_notes = canonical_to_cii_data_dict(header, lines)
-        return build_cii_xml(data_dict), notes + build_notes
-
-    else:
-        notes.append(f"unsupported target format: {target_format!r}")
-        return None, notes
+    completed = [_with_defaults(line, number, notes) for number, line in enumerate(lines, start=1)]
+    text, build_notes = target.build(header, completed)
+    return text, notes + build_notes
 
 
 @dataclass
