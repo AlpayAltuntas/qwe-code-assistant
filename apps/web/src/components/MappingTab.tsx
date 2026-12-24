@@ -17,34 +17,9 @@ import {
   type SourceField,
   type TargetFieldDef,
 } from "../api";
+import { downloadBlob, downloadInvoice, FORMAT_FILE_INFO, FORMAT_OPTIONS } from "../formats";
 import { type CanvasTargetSection, FieldMappingCanvas } from "./FieldMappingCanvas";
 import { Alert, Badge, Button, CodeBlock, EmptyState, SelectField, TextArea, TextField } from "./ui";
-
-const FORMAT_OPTIONS = [
-  { value: "edifact", label: "EDIFACT INVOIC" },
-  { value: "ubl", label: "UBL Invoice" },
-  { value: "cii", label: "CII (raw XML)" },
-  { value: "zugferd", label: "ZUGFeRD / Factur-X (PDF)" },
-];
-
-function downloadBlob(filename: string, content: string, mimeType: string, isBase64 = false) {
-  const blob = isBase64
-    ? new Blob([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], { type: mimeType })
-    : new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-const FORMAT_FILE_INFO: Record<MappingFormat, { ext: string; mimeType: string }> = {
-  edifact: { ext: "edi", mimeType: "application/edifact" },
-  ubl: { ext: "xml", mimeType: "application/xml" },
-  cii: { ext: "xml", mimeType: "application/xml" },
-  zugferd: { ext: "pdf", mimeType: "application/pdf" },
-};
 
 let nextManualLineKey = 1;
 
@@ -397,9 +372,7 @@ export function MappingTab() {
 
   function handleDownloadResult() {
     if (!applyResult?.content || !applyResult.format) return;
-    const { ext, mimeType } = FORMAT_FILE_INFO[applyResult.format];
-    const filename = `mapped-invoice.${ext}`;
-    downloadBlob(filename, applyResult.content, mimeType, applyResult.encoding === "base64");
+    downloadInvoice("mapped-invoice", applyResult.format, applyResult.content, applyResult.encoding);
   }
 
   const hasFields = headerFields.length > 0;

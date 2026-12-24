@@ -13,10 +13,11 @@ export async function callMcpTool<T = unknown>(
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<T> {
-  const transport = new StdioClientTransport({
-    command: "uv",
-    args: ["run", "--directory", config.mcpServerDir, "edi-mcp-server"],
-  });
+  const transport = new StdioClientTransport(
+    config.mcpSandbox
+      ? { command: config.sandboxScript }
+      : { command: "uv", args: ["run", "--directory", config.mcpServerDir, "edi-mcp-server"] },
+  );
   const client = new Client({ name: "qwe-web-api", version: "0.1.0" });
 
   try {

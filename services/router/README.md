@@ -1,4 +1,4 @@
-# Router service (Phase 3)
+# Router service
 
 Hybrid-cascade domain router + cited RAG retrieval over the EDI/e-invoicing
 spec corpus, described in `docs/architecture.md`. Loopback-only, token-authed
@@ -18,6 +18,12 @@ uv run router-serve                 # starts the API on 127.0.0.1:8787
 `router-serve` writes a per-machine auth token to `.router-token` (0600
 permissions) on first run. Every request to `/route` and `/retrieve` must
 carry `Authorization: Bearer <token>` — see threat-model.md S2.
+
+## Tests
+
+```sh
+uv run pytest   # no Ollama or indexed corpus required
+```
 
 ## Corpus (EDIFACT INVOIC + UBL Invoice + CII/ZUGFeRD, 5,011 chunks)
 
@@ -61,7 +67,8 @@ fallback, enum-only output). See `cascade.py` and `docs/architecture.md`.
   `[]` when the router doesn't activate.
 
 Decisions and retrievals are logged to `data/logs/*.jsonl` (append-only,
-message content hashed/truncated/redacted — see threat-model.md I3/R1/R2).
+message content hashed/truncated/redacted — see threat-model.md I3/R1/R2) and rotated at
+5 MB, keeping the last five files.
 
 ## Continue integration: invoke with `@EDI Router`
 
@@ -80,6 +87,6 @@ override) works exactly as designed. See `docs/architecture.md`'s
 ## Related: EDI tool functions
 
 The EDI *tool* calls (`parse_edi`, `validate_with_citation`, `map_format`,
-`generate_synthetic_invoice`) live in `services/mcp-server` (Phases 4-5) and
+`generate_synthetic_invoice`) and the mapping tools live in `services/mcp-server` and
 call this service's `/retrieve` endpoint internally for citations — see
 that service's README.

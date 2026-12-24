@@ -1,19 +1,21 @@
 {
   "name": "web-api",
   "version": "0.1.0",
-  "description": "Fastify backend for apps/web — the only component with direct Postgres access, calls the Python router/MCP server for all EDI logic.",
+  "description": "Fastify backend for apps/web \u2014 the only component with direct Postgres access, calls the Python router/MCP server for all EDI logic.",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx src/db/migrate.ts"
+    "db:migrate": "tsx src/db/migrate.ts",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.3.0",
+    "@fastify/rate-limit": "^11.3.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
@@ -22,6 +24,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.2.0",
     "drizzle-kit": "^0.31.10",
     "tsx": "^4.23.11",

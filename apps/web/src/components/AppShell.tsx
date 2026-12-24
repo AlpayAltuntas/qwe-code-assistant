@@ -1,14 +1,15 @@
-import { FilePlus2, FileSearch, Layers, Monitor, Moon, Sparkles, Sun, Waypoints } from "lucide-react";
+import { FilePlus2, FileSearch, History, Layers, Monitor, Moon, Sparkles, Sun, Waypoints } from "lucide-react";
 import type { ReactNode } from "react";
 import { type ThemePreference, useTheme } from "../useTheme";
 
-export type Tab = "generate" | "inspect" | "mapping" | "create";
+export type Tab = "generate" | "inspect" | "mapping" | "create" | "history";
 
 const NAV_ITEMS: { tab: Tab; label: string; icon: ReactNode }[] = [
   { tab: "generate", label: "Generate", icon: <Sparkles size={16} /> },
   { tab: "inspect", label: "Inspect & Validate", icon: <FileSearch size={16} /> },
   { tab: "mapping", label: "Mapping", icon: <Waypoints size={16} /> },
   { tab: "create", label: "Create", icon: <FilePlus2 size={16} /> },
+  { tab: "history", label: "History", icon: <History size={16} /> },
 ];
 
 const THEME_OPTIONS: { pref: ThemePreference; icon: ReactNode; label: string }[] = [

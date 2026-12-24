@@ -7,6 +7,7 @@ import {
   type ParseResponse,
   type ValidateResponse,
 } from "../api";
+import { FORMAT_OPTIONS } from "../formats";
 import { Alert, Badge, Button, EmptyState, SelectField, TextArea } from "./ui";
 
 function fileToBase64(file: File): Promise<string> {
@@ -17,13 +18,6 @@ function fileToBase64(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
 }
-
-const FORMAT_OPTIONS = [
-  { value: "edifact", label: "EDIFACT INVOIC" },
-  { value: "ubl", label: "UBL Invoice" },
-  { value: "cii", label: "CII (raw XML)" },
-  { value: "zugferd", label: "ZUGFeRD / Factur-X (PDF)" },
-];
 
 const FINDING_ICON = { error: <XCircle size={14} />, warning: <AlertTriangle size={14} />, info: <CheckCircle2 size={14} /> };
 
@@ -119,7 +113,7 @@ export function InspectTab() {
       {format !== "zugferd" && (
         <div style={{ marginTop: 12 }}>
           <TextArea
-            placeholder="…or paste EDIFACT / UBL / CII content here"
+            placeholder="…or paste the document here"
             value={content}
             onChange={(e) => {
               setContent(e.target.value);
@@ -148,7 +142,7 @@ export function InspectTab() {
           <EmptyState
             icon={<FileSearch size={28} strokeWidth={1.5} />}
             title="Nothing analyzed yet"
-            description="The validation verdict is always deterministic — real schema/structural checks, never a model's guess."
+            description="The validation verdict is always deterministic — schemas, official business rules and arithmetic, never a model's guess."
           />
         </>
       )}

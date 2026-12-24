@@ -1,16 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { db } from "../db/client.js";
-import { toolInvocations } from "../db/schema.js";
-import { callMcpTool } from "../mcp/client.js";
-
-const TARGET_FORMATS = ["edifact", "ubl", "cii", "zugferd"] as const;
+import { audit, type Deps } from "../deps.js";
+import { formatSchema } from "../formats.js";
 
 const buildSchema = z.object({
   header: z.record(z.string(), z.string()),
   lines: z.array(z.record(z.string(), z.string())),
-  toFormat: z.enum(TARGET_FORMATS),
+  toFormat: formatSchema,
 });
 
 interface BuildDocumentResult {
@@ -23,23 +20,23 @@ interface BuildDocumentResult {
   error?: string;
 }
 
-export function registerDocumentsRoute(app: FastifyInstance) {
+export function registerDocumentsRoute(app: FastifyInstance, deps: Deps) {
   app.post("/api/documents", async (request, reply) => {
     const parsed = buildSchema.safeParse(request.body);
-    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    if (!parsed.success) return reply.status(400).send({ error: z.flattenError(parsed.error) });
 
     const { header, lines, toFormat } = parsed.data;
 
-    const result = await callMcpTool<BuildDocumentResult>("build_document", {
+    const result = await deps.callTool<BuildDocumentResult>("build_document", {
       header,
       lines,
       to_format: toFormat,
     });
 
-    await db.insert(toolInvocations).values({
+    await audit(deps, {
       tool: "build_document",
       format: toFormat,
-      summary: result.error ? `document build failed: ${result.error}` : `built a ${toFormat} document`,
+      summary: result.error ? `document build failed` : `built a ${toFormat} document`,
     });
 
     return result;

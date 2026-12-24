@@ -2,11 +2,9 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { db } from "../db/client.js";
-import { mappingProfiles, toolInvocations } from "../db/schema.js";
-import { callMcpTool } from "../mcp/client.js";
-
-const MAPPING_FORMATS = ["edifact", "ubl", "cii", "zugferd"] as const;
+import { mappingProfiles } from "../db/schema.js";
+import { audit, type Deps } from "../deps.js";
+import { formatSchema } from "../formats.js";
 
 // One address shape for every source format — {parent_tag, tag,
 // occurrence} — since the MCP server converts all of EDIFACT/UBL/CII
@@ -38,8 +36,8 @@ const fieldMappingSchema = z.object({
 
 const createSchema = z.object({
   name: z.string().min(1),
-  fromFormat: z.enum(MAPPING_FORMATS),
-  toFormat: z.enum(MAPPING_FORMATS),
+  fromFormat: formatSchema,
+  toFormat: formatSchema,
   fieldMappings: z.array(fieldMappingSchema),
 });
 
@@ -52,12 +50,14 @@ const applySchema = z.object({
   content: z.string().min(1),
 });
 
-export function registerMappingProfilesRoutes(app: FastifyInstance) {
+export function registerMappingProfilesRoutes(app: FastifyInstance, deps: Deps) {
+  const { db } = deps;
+
   app.get("/api/mapping-profiles", async () => {
     return db.select().from(mappingProfiles).orderBy(mappingProfiles.updatedAt);
   });
 
-  app.get("/api/mapping-profiles/:id", async (request, reply) => {
+  app.get("/api/mapping-profiles/:id(^\\d{1,9}$)", async (request, reply) => {
     const id = Number((request.params as { id: string }).id);
     const [profile] = await db.select().from(mappingProfiles).where(eq(mappingProfiles.id, id));
     if (!profile) return reply.status(404).send({ error: "not found" });
@@ -66,7 +66,7 @@ export function registerMappingProfilesRoutes(app: FastifyInstance) {
 
   app.post("/api/mapping-profiles", async (request, reply) => {
     const parsed = createSchema.safeParse(request.body);
-    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    if (!parsed.success) return reply.status(400).send({ error: z.flattenError(parsed.error) });
 
     const [created] = await db
       .insert(mappingProfiles)
@@ -80,10 +80,10 @@ export function registerMappingProfilesRoutes(app: FastifyInstance) {
     return reply.status(201).send(created);
   });
 
-  app.put("/api/mapping-profiles/:id", async (request, reply) => {
+  app.put("/api/mapping-profiles/:id(^\\d{1,9}$)", async (request, reply) => {
     const id = Number((request.params as { id: string }).id);
     const parsed = updateSchema.safeParse(request.body);
-    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    if (!parsed.success) return reply.status(400).send({ error: z.flattenError(parsed.error) });
 
     const [updated] = await db
       .update(mappingProfiles)
@@ -94,22 +94,22 @@ export function registerMappingProfilesRoutes(app: FastifyInstance) {
     return updated;
   });
 
-  app.delete("/api/mapping-profiles/:id", async (request, reply) => {
+  app.delete("/api/mapping-profiles/:id(^\\d{1,9}$)", async (request, reply) => {
     const id = Number((request.params as { id: string }).id);
     const deleted = await db.delete(mappingProfiles).where(eq(mappingProfiles.id, id)).returning();
     if (deleted.length === 0) return reply.status(404).send({ error: "not found" });
     return { deleted: id };
   });
 
-  app.post("/api/mapping-profiles/:id/apply", async (request, reply) => {
+  app.post("/api/mapping-profiles/:id(^\\d{1,9}$)/apply", async (request, reply) => {
     const id = Number((request.params as { id: string }).id);
     const parsed = applySchema.safeParse(request.body);
-    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    if (!parsed.success) return reply.status(400).send({ error: z.flattenError(parsed.error) });
 
     const [profile] = await db.select().from(mappingProfiles).where(eq(mappingProfiles.id, id));
     if (!profile) return reply.status(404).send({ error: "not found" });
 
-    const result = await callMcpTool<{
+    const result = await deps.callTool<{
       format?: string;
       content?: string;
       encoding?: "base64";
@@ -124,11 +124,11 @@ export function registerMappingProfilesRoutes(app: FastifyInstance) {
       to_format: profile.toFormat,
     });
 
-    await db.insert(toolInvocations).values({
+    await audit(deps, {
       tool: "apply_mapping_profile",
       format: profile.toFormat,
       summary: result.error
-        ? `mapping "${profile.name}" failed: ${result.error}`
+        ? `mapping "${profile.name}" failed`
         : `applied mapping "${profile.name}"`,
     });
 

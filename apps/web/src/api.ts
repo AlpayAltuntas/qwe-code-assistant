@@ -1,6 +1,6 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8788";
 
-export type EdiFormat = "edifact" | "ubl" | "cii" | "zugferd";
+export type EdiFormat = "edifact" | "x12" | "ubl" | "ubl-tr" | "cii" | "zugferd";
 
 export interface GenerateResponse {
   format: EdiFormat;
@@ -34,7 +34,11 @@ export interface ValidateResponse {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
-    headers: { ...(init?.body ? { "Content-Type": "application/json" } : {}), ...init?.headers },
+    headers: {
+      Authorization: `Bearer ${import.meta.env.VITE_API_TOKEN}`,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
   });
   if (!res.ok) {
     const detail = await res.text();
@@ -65,19 +69,13 @@ export function validateInvoice(params: { content: string; format: EdiFormat }):
 
 // --- Mapping tool ---
 //
-// Any of EDIFACT/UBL/CII/ZUGFeRD can be a mapping's source or target.
-// Source fields are addressed by tag/position + occurrence-of-that-shape
-// (not raw document position), so a mapping built from these addresses
-// keeps working on documents where line counts (or other counts) differ
-// — see mapping.py's module docstring for why. EDIFACT source fields
-// carry {tag, occurrence, element_index, component_index}; UBL/CII (XML)
-// source fields carry {parent_tag, tag, occurrence} instead — see
-// xmlmap.py. Line-item fields are a *template*: one relative address,
-// applied to every line-item group actually found on whatever document
-// the mapping gets applied to (so 3 mapped line subfields work whether
-// the target document has 1 line or 30).
+// Any format can be a mapping's source or target. Source fields are
+// addressed by {parent_tag, tag, occurrence}, not raw document position, so
+// a mapping keeps working on documents where line counts differ. Line-item
+// fields are a *template*: one relative address, applied to every line-item
+// group found on whatever document the mapping gets applied to.
 
-export type MappingFormat = "edifact" | "ubl" | "cii" | "zugferd";
+export type MappingFormat = EdiFormat;
 
 // One address shape for every source format — see
 // services/mcp-server/src/mcp_server/ir.py. For EDIFACT, parent_tag is
@@ -190,6 +188,40 @@ export function buildDocument(params: {
   toFormat: MappingFormat;
 }): Promise<BuildDocumentResult> {
   return postJson("/api/documents", params);
+}
+
+// --- History ---
+
+export interface HistoryEntry {
+  id: number;
+  tool: string;
+  format: string;
+  verdict: "valid" | "invalid" | null;
+  summary: string;
+  createdAt: string;
+}
+
+export interface HistoryCount {
+  tool: string;
+  verdict: "valid" | "invalid" | null;
+  count: number;
+}
+
+export function fetchHistory(params: {
+  tool?: string;
+  format?: string;
+  verdict?: string;
+  before?: number;
+}): Promise<{ entries: HistoryEntry[]; total: number; hasMore: boolean }> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) query.set(key, String(value));
+  }
+  return request(`/api/history?${query}`);
+}
+
+export function fetchHistorySummary(): Promise<{ counts: HistoryCount[] }> {
+  return request("/api/history/summary");
 }
 
 export async function checkHealth(): Promise<boolean> {

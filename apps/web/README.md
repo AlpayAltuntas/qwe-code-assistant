@@ -1,4 +1,4 @@
-# Web UI (Phase 6)
+# Web UI
 
 React + Vite SPA giving the EDI/e-invoicing specialist layer a standalone visual surface, alongside (not instead of) the VS Code/Continue interface. Talks only to `services/web-api` — never to Ollama, the router, or the MCP server directly.
 
@@ -22,11 +22,14 @@ one accent color, monospace for EDI/XML content.
 
 ## Pages
 
-- **Generate** — form-driven synthetic test-invoice generation (EDIFACT, UBL, CII, ZUGFeRD/Factur-X) with download.
+- **Generate** — form-driven synthetic test-invoice generation in any of the six formats, with download.
 - **Inspect & Validate** — drag-drop or paste a message, see it parsed segment-by-segment / element-by-element, get a deterministic validation verdict with findings and spec citations.
-- **Mapping** — build a field mapping interactively from a sample document, any of EDIFACT/UBL/CII/ZUGFeRD to any other: ~30 header fields (grouped: Invoice/Supplier/Customer/Payment/Totals & tax) and ~10 line-item fields, each mapped to either a source field (addressed by tag+occurrence, not raw position — one address shape for every source format) or a typed-in constant value. Save as a named reusable profile, then apply it to *any* document in that source format — the line-item mapping is a template applied once per line-item group the target document actually has, so a profile built from a 2-line sample works unchanged on a 30-line invoice.
+- **Mapping** — build a field mapping interactively from a sample document, any format to any other: ~30 header fields (grouped: Invoice/Supplier/Customer/Payment/Totals & tax) and ~10 line-item fields, each mapped to either a source field (addressed by tag+occurrence, not raw position — one address shape for every source format) or a typed-in constant value. Save as a named reusable profile, then apply it to *any* document in that source format — the line-item mapping is a template applied once per line-item group the target document actually has, so a profile built from a 2-line sample works unchanged on a 30-line invoice.
 - **Create** — build a document from scratch by typing field values directly, no source document required: the same header/line-item field catalog as Mapping, plus repeatable line-item rows and a target format picker. Useful when there's no existing document to map from at all.
+- **History** — every past action with its format and verdict, filterable. Document content is never stored.
 
-Audit/history dashboard is a follow-up pass — the underlying data (`tool_invocations`) is already being written by every API call, just not surfaced in the UI yet.
+Loopback only (`vite.config.ts` binds `127.0.0.1:5173`) — see `docs/threat-model.md` S1.
 
-Loopback-only dev server (`vite.config.ts` binds `127.0.0.1:5173`) — see `docs/threat-model.md` S1.
+The API token is compiled into the build from `services/web-api/.api-token`, so `dist/` is for this machine only: don't publish it. If the token file is ever recreated, build again.
+
+`npm run build && npm run preview` serves the built app with its strict Content Security Policy. The dev server has none, because hot reload needs inline scripts.

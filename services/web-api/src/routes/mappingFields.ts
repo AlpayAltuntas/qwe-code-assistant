@@ -1,13 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { callMcpTool } from "../mcp/client.js";
-
-const MAPPING_SOURCE_FORMATS = ["edifact", "ubl", "cii", "zugferd"] as const;
+import type { Deps } from "../deps.js";
+import { formatSchema } from "../formats.js";
 
 const sourceBodySchema = z.object({
   content: z.string().min(1),
-  format: z.enum(MAPPING_SOURCE_FORMATS),
+  format: formatSchema,
 });
 
 // One address shape for every source format — {parent_tag, tag,
@@ -85,15 +84,15 @@ export const CANONICAL_LINE_SUBFIELDS = [
   { subfield: "tax_percent", label: "Tax percent" },
 ] as const;
 
-export function registerMappingFieldsRoute(app: FastifyInstance) {
+export function registerMappingFieldsRoute(app: FastifyInstance, deps: Deps) {
   app.post("/api/mapping-fields/source", async (request, reply) => {
     const parsed = sourceBodySchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.status(400).send({ error: parsed.error.flatten() });
+      return reply.status(400).send({ error: z.flattenError(parsed.error) });
     }
     const { content, format } = parsed.data;
 
-    const result = await callMcpTool<DescribeSourceFieldsResult>("describe_mapping_source_fields", {
+    const result = await deps.callTool<DescribeSourceFieldsResult>("describe_mapping_source_fields", {
       content,
       format,
     });

@@ -1,8 +1,8 @@
-# MCP server (Phases 4-6)
+# MCP server
 
 Exposes the EDI/e-invoicing toolset as seven typed, allowlisted MCP tools over
 stdio. Two clients launch it: Continue, via the `mcpServers:` entry in
-`apps/vscode-config/config.yaml`, and the Phase 6 web UI's Fastify API
+`apps/vscode-config/config.yaml`, and the web app's API
 (`services/web-api`), which spawns it per call the same way. No generic
 shell/code-execution tool exists — see `docs/threat-model.md` E1.
 
@@ -10,11 +10,11 @@ shell/code-execution tool exists — see `docs/threat-model.md` E1.
 
 ```sh
 uv sync
-uv run mcp-fetch-schemas   # downloads the OASIS UBL 2.1 XSD chain into schemas/
+uv run mcp-fetch-schemas   # downloads the OASIS UBL 2.1 and GİB UBL-TR rules into schemas/
 ```
 
-CII/ZUGFeRD validation schemas are bundled inside the `factur-x` dependency —
-nothing extra to fetch for those.
+The EN 16931, CII and Factur-X rules are bundled inside the `factur-x`
+dependency. `schemas/` isn't committed; the files belong to OASIS and GİB.
 
 Continue starts the server itself (`uv run --directory <path> edi-mcp-server`)
 — there's no separate process to launch by hand. To run/test it standalone:
@@ -23,22 +23,29 @@ Continue starts the server itself (`uv run --directory <path> edi-mcp-server`)
 uv run edi-mcp-server
 ```
 
+## Tests
+
+```sh
+uv run pytest   # needs the schemas from Setup; no router or Ollama required
+```
+
+## Formats
+
+`edifact`, `x12`, `ubl`, `ubl-tr`, `cii` (raw XML) and `zugferd` (PDF, base64).
+Every tool takes all six, except `map_format`. To add one, write a module and
+register it in `formats.py`.
+
 ## Tools
 
-- **`parse_edi(content, format)`** — segment-by-segment (EDIFACT) or
-  element-by-element (UBL/CII) breakdown, with curated human-readable segment
-  descriptions for EDIFACT. `format="zugferd"` expects `content` as a
-  base64-encoded PDF (the embedded CII XML is extracted automatically);
-  `format="cii"` expects raw CII XML text.
-- **`validate_with_citation(content, format)`** — deterministic verdict
-  only: EDIFACT gets structural checks (envelope presence, UNH/UNT control
-  counts, known segment tags), UBL/CII get real XSD schema validation
-  (OASIS UBL 2.1 Invoice chain / EN16931 CII, via `factur-x`). The verdict
-  never comes from the model (docs/threat-model.md T2). Findings are
-  enriched with cited spec chunks from the Phase 3 router when it's
-  running — omitted, not fabricated, if it isn't.
+- **`parse_edi(content, format)`** — the document broken down by segment
+  (EDIFACT, X12) or element (the XML formats), with readable descriptions.
+- **`validate_with_citation(content, format)`** — a deterministic verdict from
+  the official schemas and business rules, or structural and arithmetic checks
+  for EDIFACT and X12 (table in `docs/architecture.md`, "Validation"). It never
+  comes from the model (docs/threat-model.md T2). Findings carry cited spec
+  chunks when the router is running; they are omitted, not made up, if it isn't.
 - **`map_format(content, from_format, to_format)`** — EDIFACT INVOIC → UBL
-  Invoice only (CII isn't a mapping target in this pass). Covers the common
+  Invoice only. Covers the common
   field correspondences (BGM, DTM issue date, NAD buyer/seller, MOA
   totals/line amounts, LIN/IMD/QTY/PRI line items) — not the full spec;
   unmapped segments and mapping notes are returned alongside the draft so
@@ -50,8 +57,8 @@ uv run edi-mcp-server
   (plus the raw `cii_xml` for convenience — the PDF's visual layer is a
   blank placeholder, not a rendered invoice); `format="cii"` returns just
   the XML.
-- **`describe_mapping_source_fields(content, format)`** (Phase 6) — analyzes
-  a sample (EDIFACT, UBL, CII, or a ZUGFeRD PDF) and returns addressable
+- **`describe_mapping_source_fields(content, format)`** — analyzes
+  a sample and returns addressable
   source fields for the Mapping tab's field pickers: header-scope fields
   (everything outside line-item groups) and a line-item *template* (fields
   from the first detected line-item group only — a mapping applies the
@@ -61,11 +68,11 @@ uv run edi-mcp-server
   segment/element/component shape and XML's real nesting both convert into
   one shared tree before anything gets addressed.
 - **`apply_mapping_profile(content, field_mappings, from_format, to_format)`**
-  (Phase 6, any-to-any since Pass 3) — `map_format`'s user-driven sibling:
+  — `map_format`'s user-driven sibling:
   instead of one hardcoded correspondence table, applies field mappings a
   user built themselves (the web UI's Mapping tab, via
   `describe_mapping_source_fields`). `from_format`/`to_format` can each be
-  any of `edifact`/`ubl`/`cii`/`zugferd`, independently. Each field_mappings
+  any format, independently. Each field_mappings
   entry is `{target_field, source}`, where `source` is either `{kind:
   "field", ref: {parent_tag, tag, occurrence}}` (resolved from the input
   document's own tree) or `{kind: "constant", value}` (a fixed value, for
@@ -79,9 +86,8 @@ uv run edi-mcp-server
   targets are applied once per detected line-item group in the *actual*
   input document, so one mapping definition produces however many output
   lines that document actually has — a mapping built from a 2-line sample
-  works unchanged on a 1-line or 30-line document, verified for all 12
-  meaningful format pairs.
-- **`build_document(header, lines, to_format)`** (Phase 6) —
+  works unchanged on a 1-line or 30-line document.
+- **`build_document(header, lines, to_format)`** —
   `apply_mapping_profile`'s sibling for when there's no source document to
   map from at all: builds a target document directly from field values the
   caller supplies. `header` is `{target_field: value}` and `lines` is a list
@@ -95,39 +101,27 @@ uv run edi-mcp-server
   `notes`, `validation`, `content`, plus `encoding`/`cii_xml` for
   `to_format="zugferd"`).
 
-## Scope and known limitations
+## Docker sandbox
 
-- **Formats**: EDIFACT INVOIC ↔ UBL Invoice (Phase 4), CII/ZUGFeRD-Factur-X
-  added in Phase 5 for parse/validate/generate (not map_format). X12 and
-  UBL-TR remain future work.
-- **ZUGFeRD/Factur-X is built on the `factur-x` library** (BSD-licensed),
-  not a hand-rolled CII schema resolver — UN/CEFACT's full codelist schema
-  tree is dozens of files deep (currency codes, country codes, transport
-  codes, ...); `factur-x` already bundles a working, tested schema set and
-  handles PDF/A-3 + XMP metadata assembly correctly. The Phase 3 router
-  corpus's CII documentation source is only available inside that package's
-  PyPI sdist (no stable public URL for the annotated schema) —
-  `router-ingest fetch` downloads the sdist and extracts just that file;
-  see `services/router/src/router/ingest.py`.
-- **No Docker sandbox yet**: mitigated in-process instead — hard input-size
-  caps and wall-clock parse timeouts (`limits.py`), and `defusedxml`/a
-  hardened `lxml.etree.XMLParser` used for the XML tree that's actually
-  validated in both `ubl.py` and `zugferd.py`, not just a well-formedness
-  pre-check on a separate parse.
-- **Parse timeouts use a `ThreadPoolExecutor`, not `signal.alarm`** — the
-  original Phase 4 implementation used `signal.alarm`, which only works on
-  a process's main thread. It crashed the first time a real MCP tool call
-  exercised it, since MCP dispatches tool calls on a worker thread — caught
-  during Phase 5 testing, not before. `run_with_timeout()` in `limits.py`
-  runs the guarded call in its own thread and bounds `.result()`, which
-  works from any calling thread (though it can't forcibly kill a truly
-  runaway worker — real enforcement is what the deferred Docker sandbox is
-  for).
-- **Ollama tool-calling reliability**: all tools are verified correct via
-  direct MCP protocol calls (`list_tools` + `call_tool`). Invoking them
-  through Continue's Agent mode with `qwen3-coder:30b` via Ollama is
-  currently unreliable — the model sometimes emits malformed tool-call
-  syntax or answers directly instead of calling the tool. This matches
-  publicly-documented Ollama/Qwen3-coder tool-calling bugs (as of mid-2026,
-  Ollama 0.32.6) and isn't something to fix in this codebase — revisit when
-  Ollama ships a fix.
+```sh
+scripts/sandbox-mcp.sh --build   # from the repository root; again after changes here
+```
+
+`scripts/sandbox-mcp.sh` then serves the same tools from a container with no
+network, a read-only filesystem, no capabilities and bounded resources. Set
+`MCP_SANDBOX=docker` for the web API, or use the script as the `command` in
+Continue's `mcpServers:` entry. There are no citations in this mode, since the
+router can't be reached.
+
+## Known limitations
+
+- Invoices only: no orders, despatch advice, credit-note documents or CONTRL/997
+  acknowledgements. EDIFACT and X12 are checked against the parts of the standard
+  an invoice uses, not against a trading partner's own guideline.
+- UBL-TR documents are unsigned drafts. They validate with an `unsigned` warning;
+  the issuer's financial seal and submission to GİB are out of scope.
+- A generated ZUGFeRD PDF has a blank page. The embedded XML is the content.
+- A timed-out parse can't be killed in-process, only abandoned. The Docker
+  sandbox bounds what it can use.
+- Calling the tools through Continue depends on Ollama's tool calling, see
+  `docs/architecture.md`.

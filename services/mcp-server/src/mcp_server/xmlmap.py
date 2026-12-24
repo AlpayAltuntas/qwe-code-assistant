@@ -12,11 +12,6 @@ into an ir.Node tree with the right tags and leaf values.
 
 from mcp_server.ir import Node
 
-LINE_CONTAINER_LOCAL_TAG = {
-    "ubl": "InvoiceLine",
-    "cii": "IncludedSupplyChainTradeLineItem",
-}
-
 
 def local_name(tag: str) -> str:
     return tag.split("}")[-1] if "}" in tag else tag

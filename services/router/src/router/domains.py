@@ -56,6 +56,8 @@ EDI_STRONG_PATTERNS = [
         r"\bZUGFeRD\b",
         r"\bFactur-X\b",
         r"CrossIndustryInvoice",
+        r"\bUBL-TR\b",
+        r"\be-?(?:Fatura|Ar[sş]iv)\b",
     ]
 ]
 
@@ -86,6 +88,9 @@ DOMAINS: dict[str, DomainConfig] = {
             "validate_with_citation",
             "map_format",
             "generate_synthetic_invoice",
+            "describe_mapping_source_fields",
+            "apply_mapping_profile",
+            "build_document",
         ],
     )
 }

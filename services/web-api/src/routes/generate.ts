@@ -1,12 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { db } from "../db/client.js";
-import { toolInvocations } from "../db/schema.js";
-import { callMcpTool } from "../mcp/client.js";
+import { audit, type Deps } from "../deps.js";
+import { formatSchema } from "../formats.js";
 
 const bodySchema = z.object({
-  format: z.enum(["edifact", "ubl", "cii", "zugferd"]),
+  format: formatSchema,
   numLines: z.number().int().min(1).max(20).default(2),
   seed: z.number().int().optional(),
 });
@@ -18,21 +17,21 @@ interface GenerateResult {
   cii_xml?: string;
 }
 
-export function registerGenerateRoute(app: FastifyInstance) {
+export function registerGenerateRoute(app: FastifyInstance, deps: Deps) {
   app.post("/api/generate", async (request, reply) => {
     const parsed = bodySchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.status(400).send({ error: parsed.error.flatten() });
+      return reply.status(400).send({ error: z.flattenError(parsed.error) });
     }
     const { format, numLines, seed } = parsed.data;
 
-    const result = await callMcpTool<GenerateResult>("generate_synthetic_invoice", {
+    const result = await deps.callTool<GenerateResult>("generate_synthetic_invoice", {
       format,
       num_lines: numLines,
       seed,
     });
 
-    await db.insert(toolInvocations).values({
+    await audit(deps, {
       tool: "generate_synthetic_invoice",
       format,
       summary: `generated a ${numLines}-line synthetic ${format} invoice`,
