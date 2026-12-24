@@ -56,6 +56,8 @@ EDI_STRONG_PATTERNS = [
         r"\bZUGFeRD\b",
         r"\bFactur-X\b",
         r"CrossIndustryInvoice",
+        r"\bUBL-TR\b",
+        r"\be-?(?:Fatura|Ar[sş]iv)\b",
     ]
 ]
 

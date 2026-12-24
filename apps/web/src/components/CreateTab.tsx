@@ -8,39 +8,14 @@ import {
   type MappingFormat,
   type TargetFieldDef,
 } from "../api";
+import { downloadInvoice, FORMAT_FILE_INFO, FORMAT_OPTIONS } from "../formats";
 import { Alert, Badge, Button, CodeBlock, EmptyState, SelectField, TextField } from "./ui";
-
-const FORMAT_OPTIONS = [
-  { value: "edifact", label: "EDIFACT INVOIC" },
-  { value: "ubl", label: "UBL Invoice" },
-  { value: "cii", label: "CII (raw XML)" },
-  { value: "zugferd", label: "ZUGFeRD / Factur-X (PDF)" },
-];
 
 const FINDING_ICON = {
   error: <XCircle size={14} />,
   warning: <AlertTriangle size={14} />,
   info: <CheckCircle2 size={14} />,
 };
-
-const FORMAT_FILE_INFO: Record<MappingFormat, { ext: string; mimeType: string }> = {
-  edifact: { ext: "edi", mimeType: "application/edifact" },
-  ubl: { ext: "xml", mimeType: "application/xml" },
-  cii: { ext: "xml", mimeType: "application/xml" },
-  zugferd: { ext: "pdf", mimeType: "application/pdf" },
-};
-
-function downloadBlob(filename: string, content: string, mimeType: string, isBase64 = false) {
-  const blob = isBase64
-    ? new Blob([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], { type: mimeType })
-    : new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 let nextLineKey = 1;
 
@@ -131,9 +106,7 @@ export function CreateTab() {
 
   function handleDownload() {
     if (!result?.content || !result.format) return;
-    const { ext, mimeType } = FORMAT_FILE_INFO[result.format];
-    const filename = `invoice.${ext}`;
-    downloadBlob(filename, result.content, mimeType, result.encoding === "base64");
+    downloadInvoice("invoice", result.format, result.content, result.encoding);
   }
 
   return (

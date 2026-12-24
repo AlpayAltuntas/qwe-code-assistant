@@ -1,33 +1,8 @@
 import { Download, FileOutput, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { generateInvoice, type EdiFormat, type GenerateResponse } from "../api";
+import { downloadInvoice, FORMAT_OPTIONS } from "../formats";
 import { Alert, Badge, Button, CodeBlock, EmptyState, SelectField, TextField } from "./ui";
-
-function downloadBlob(filename: string, content: string, mimeType: string, isBase64 = false) {
-  const blob = isBase64
-    ? new Blob([Uint8Array.from(atob(content), (c) => c.charCodeAt(0))], { type: mimeType })
-    : new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-const FORMAT_EXT: Record<EdiFormat, string> = {
-  edifact: "edi",
-  ubl: "xml",
-  cii: "xml",
-  zugferd: "pdf",
-};
-
-const FORMAT_OPTIONS = [
-  { value: "edifact", label: "EDIFACT INVOIC" },
-  { value: "ubl", label: "UBL Invoice" },
-  { value: "cii", label: "CII (raw XML)" },
-  { value: "zugferd", label: "ZUGFeRD / Factur-X (PDF/A-3)" },
-];
 
 export function GenerateTab() {
   const [format, setFormat] = useState<EdiFormat>("edifact");
@@ -56,13 +31,7 @@ export function GenerateTab() {
   }
 
   function handleDownload() {
-    if (!result) return;
-    const filename = `synthetic-invoice.${FORMAT_EXT[result.format]}`;
-    if (result.encoding === "base64") {
-      downloadBlob(filename, result.content, "application/pdf", true);
-    } else {
-      downloadBlob(filename, result.content, "text/plain");
-    }
+    if (result) downloadInvoice("synthetic-invoice", result.format, result.content, result.encoding);
   }
 
   return (

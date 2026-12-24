@@ -1,13 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-import { db } from "../db/client.js";
-import { toolInvocations } from "../db/schema.js";
-import { callMcpTool } from "../mcp/client.js";
+import { audit, type Deps } from "../deps.js";
+import { formatSchema } from "../formats.js";
 
 const bodySchema = z.object({
   content: z.string().min(1),
-  format: z.enum(["edifact", "ubl", "cii", "zugferd"]),
+  format: formatSchema,
 });
 
 interface ValidateResult {
@@ -18,23 +17,23 @@ interface ValidateResult {
   error?: string;
 }
 
-export function registerValidateRoute(app: FastifyInstance) {
+export function registerValidateRoute(app: FastifyInstance, deps: Deps) {
   app.post("/api/validate", async (request, reply) => {
     const parsed = bodySchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.status(400).send({ error: parsed.error.flatten() });
+      return reply.status(400).send({ error: z.flattenError(parsed.error) });
     }
     const { content, format } = parsed.data;
 
-    const result = await callMcpTool<ValidateResult>("validate_with_citation", { content, format });
+    const result = await deps.callTool<ValidateResult>("validate_with_citation", { content, format });
 
     // Metadata only — never the submitted content itself (docs/threat-model.md I1).
-    await db.insert(toolInvocations).values({
+    await audit(deps, {
       tool: "validate_with_citation",
       format,
       verdict: result.verdict ?? null,
       summary: result.error
-        ? `validation failed: ${result.error}`
+        ? `validation failed`
         : `${result.findings?.length ?? 0} finding(s), ${result.citations?.length ?? 0} citation(s)`,
     });
 

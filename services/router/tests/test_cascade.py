@@ -16,7 +16,7 @@ def no_models(monkeypatch):
 
 @pytest.mark.parametrize(
     "message",
-    ["what does BGM+380 mean?", "explain ZUGFeRD", "ST*810*0001", "<ubl:Invoice xmlns='x'>"],
+    ["what does BGM+380 mean?", "explain ZUGFeRD", "ST*810*0001", "<ubl:Invoice xmlns='x'>", "e-Fatura nedir?"],
 )
 def test_strong_signal_activates_without_a_model(message):
     decision = cascade.route(message)

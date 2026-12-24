@@ -1,16 +1,15 @@
 """Shared input hardening for anything that parses untrusted payload content.
 
-No Docker sandbox yet (deferred — see services/mcp-server/README.md), so
-these are the actual mitigation for docs/threat-model.md D1/D2 in this
-pass: hard size caps before any parsing, and wall-clock timeouts around
-parse calls so a pathological payload can't hang the process.
+Hard size caps before any parsing, and wall-clock timeouts around parse
+calls so a pathological payload can't hang the caller (docs/threat-model.md
+D1/D2). The Docker sandbox (Dockerfile) adds OS-level limits on top.
 """
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeoutError
 from typing import Callable, TypeVar
 
 MAX_INPUT_BYTES = 512_000  # generous for a single invoice; not for a batch
-PARSE_TIMEOUT_SECONDS = 5
+PARSE_TIMEOUT_SECONDS = 15  # the first call in a process also loads schemas, 2s or so
 
 T = TypeVar("T")
 
@@ -42,7 +41,7 @@ def run_with_timeout(fn: Callable[[], T], seconds: int = PARSE_TIMEOUT_SECONDS) 
     control back and can report the error — but note this can't forcibly
     kill the worker thread, so a truly runaway parse keeps consuming
     resources in the background until it finishes on its own. Real
-    enforcement is what the deferred Docker sandbox is for; this is
+    enforcement is what the Docker sandbox is for; this is
     defense-in-depth on top of disabled entity resolution (the actual
     "billion laughs" mitigation) and the size cap above."""
     future = _EXECUTOR.submit(fn)

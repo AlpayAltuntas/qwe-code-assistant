@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { fileURLToPath } from "node:url";
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`missing required env var: ${name}`);
@@ -11,6 +13,10 @@ export const config = {
   host: process.env.HOST ?? "127.0.0.1",
   port: Number(process.env.PORT ?? 8788),
   mcpServerDir: required("MCP_SERVER_DIR"),
+  // "docker" runs every tool call in the locked-down container (scripts/sandbox-mcp.sh).
+  mcpSandbox: process.env.MCP_SANDBOX === "docker",
+  sandboxScript: fileURLToPath(new URL("../../../scripts/sandbox-mcp.sh", import.meta.url)),
+  tokenPath: fileURLToPath(new URL("../.api-token", import.meta.url)),
   corsOrigin: process.env.CORS_ORIGIN ?? "http://127.0.0.1:5173",
 };
 
