@@ -58,7 +58,8 @@ fallback, enum-only output). See `cascade.py` and `docs/architecture.md`.
 - `GET /health`
 - `POST /route {message, override?}` → activation decision + why (stage,
   confidence, matched signals)
-- `POST /retrieve {message, domain, k}` → cited chunks, each wrapped in an
+- `POST /retrieve {message, domain, k, doc_ids?}` → cited chunks, optionally from
+  given documents only, each wrapped in an
   `<<UNTRUSTED_SPEC_REFERENCE>>` delimiter for downstream prompt assembly
 - `POST /context {fullInput, query, options, workspacePath?}` → the single
   endpoint Continue's built-in `http` context provider actually calls (see
@@ -67,7 +68,7 @@ fallback, enum-only output). See `cascade.py` and `docs/architecture.md`.
   `[]` when the router doesn't activate.
 
 Decisions and retrievals are logged to `data/logs/*.jsonl` (append-only,
-message content hashed/truncated/redacted — see threat-model.md I3/R1/R2) and rotated at
+only a hash and the length of a message, never its text — see threat-model.md I3/R1/R2) and rotated at
 5 MB, keeping the last five files.
 
 ## Continue integration: invoke with `@EDI Router`

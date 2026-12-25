@@ -185,7 +185,7 @@ export function InspectTab() {
                 {validateResult.citations.map((c, i) => (
                   <li key={i} className="citation-card">
                     <span className="citation-doc">
-                      <code>{c.doc_id}</code> § {c.section}
+                      <strong>{c.finding}</strong> <code>{c.doc_id}</code> § {c.section}
                     </span>
                     <span className="citation-score">{Math.round(c.score * 100)}%</span>
                   </li>

@@ -22,6 +22,8 @@ class Format:
     line_tag: str  # the IR node that wraps one invoice line
     header_fields: frozenset[str]
     line_fields: frozenset[str]
+    # The router's spec documents to cite from. Empty: none available.
+    spec_docs: tuple[str, ...] = ()
     # Segment formats only: (segments, tag -> description)
     tokenize: Callable | None = None
     segment_descriptions: dict[str, str] | None = None
@@ -40,6 +42,12 @@ def _xml_to_ir(text: str) -> Node:
     return xmlmap.to_ir(parse_xml(text))
 
 
+_UBL_SPEC = (
+    "ubl_2.1_invoice.xsd",
+    "ubl_2.1_common_aggregate_components.xsd",
+    "ubl_2.1_common_basic_components.xsd",
+)
+
 FORMATS: dict[str, Format] = {
     "edifact": Format(
         validate=edifact.validate,
@@ -48,6 +56,7 @@ FORMATS: dict[str, Format] = {
         line_tag=edifact.LINE_GROUP_IR_TAG,
         header_fields=frozenset(edifact.SUPPORTED_HEADER_FIELDS),
         line_fields=frozenset(edifact.SUPPORTED_LINE_FIELDS),
+        spec_docs=("edifact_d01b_invoic.html",),
         tokenize=edifact.tokenize,
         segment_descriptions=edifact.SEGMENT_DESCRIPTIONS,
     ),
@@ -68,6 +77,7 @@ FORMATS: dict[str, Format] = {
         line_tag="InvoiceLine",
         header_fields=frozenset(ubl.SUPPORTED_HEADER_FIELDS),
         line_fields=frozenset(ubl.SUPPORTED_LINE_FIELDS),
+        spec_docs=_UBL_SPEC,
     ),
     "ubl-tr": Format(
         validate=ubl_tr.validate,
@@ -76,6 +86,7 @@ FORMATS: dict[str, Format] = {
         line_tag="InvoiceLine",
         header_fields=frozenset(ubl_tr.SUPPORTED_HEADER_FIELDS),
         line_fields=frozenset(ubl_tr.SUPPORTED_LINE_FIELDS),
+        spec_docs=_UBL_SPEC,
     ),
     "cii": Format(
         validate=zugferd.validate_cii,
@@ -85,5 +96,6 @@ FORMATS: dict[str, Format] = {
         # Every canonical field has a business term in EN 16931.
         header_fields=frozenset(ubl.SUPPORTED_HEADER_FIELDS),
         line_fields=frozenset(ubl.SUPPORTED_LINE_FIELDS),
+        spec_docs=("cii_100pd22b_reusable_aggregate_business_information_entity.xsd",),
     ),
 }

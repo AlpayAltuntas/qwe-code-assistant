@@ -32,13 +32,15 @@ class CitedChunk:
         return f"{header}\n{self.text}\n{UNTRUSTED_REFERENCE_CLOSE}"
 
 
-def retrieve(domain_id: str, message: str, k: int = 5) -> list[CitedChunk]:
+def retrieve(
+    domain_id: str, message: str, k: int = 5, doc_ids: list[str] | None = None
+) -> list[CitedChunk]:
     domain = DOMAINS.get(domain_id)
     if domain is None:
         raise ValueError(f"unknown domain: {domain_id!r}")
 
     vector = embed_one(message)
-    result = vector_query(domain.vector_collection, vector, k=k)
+    result = vector_query(domain.vector_collection, vector, k=k, doc_ids=doc_ids)
 
     ids = result.get("ids", [[]])[0]
     documents = result.get("documents", [[]])[0]

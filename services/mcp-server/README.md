@@ -42,8 +42,9 @@ register it in `formats.py`.
 - **`validate_with_citation(content, format)`** — a deterministic verdict from
   the official schemas and business rules, or structural and arithmetic checks
   for EDIFACT and X12 (table in `docs/architecture.md`, "Validation"). It never
-  comes from the model (docs/threat-model.md T2). Findings carry cited spec
-  chunks when the router is running; they are omitted, not made up, if it isn't.
+  comes from the model (docs/threat-model.md T2). When the router is running,
+  each of the first five errors is looked up in its format's spec and cited if
+  there is a good match. The invoice itself is not sent to the router.
 - **`map_format(content, from_format, to_format)`** — EDIFACT INVOIC → UBL
   Invoice only. Covers the common
   field correspondences (BGM, DTM issue date, NAD buyer/seller, MOA
