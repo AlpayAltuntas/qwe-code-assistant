@@ -29,6 +29,22 @@ def require_auth(authorization: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="invalid or missing token")
 
 
+def _log_decision(endpoint: str, message: str, decision: RouterDecision) -> None:
+    log_router_decision(
+        {
+            "endpoint": endpoint,
+            "message": message_fingerprint(message),
+            "activated": decision.activated,
+            "domain": decision.domain,
+            "stage": decision.stage,
+            "confidence": decision.confidence,
+            # Stage 3 signals are the model's own words and may quote the message.
+            "matched_signals": decision.matched_signals if decision.stage < 3 else [],
+            "override": decision.override,
+        }
+    )
+
+
 class RouteRequest(BaseModel):
     message: str
     override: str | None = None
@@ -47,6 +63,7 @@ class RetrieveRequest(BaseModel):
     message: str
     domain: str
     k: int = 5
+    doc_ids: list[str] | None = None  # only search these documents
 
 
 class CitedChunkResponse(BaseModel):
@@ -70,17 +87,7 @@ def route_message(body: RouteRequest) -> RouteResponse:
 
     decision: RouterDecision = route(body.message, override=body.override)
 
-    log_router_decision(
-        {
-            "message": message_fingerprint(body.message),
-            "activated": decision.activated,
-            "domain": decision.domain,
-            "stage": decision.stage,
-            "confidence": decision.confidence,
-            "matched_signals": decision.matched_signals,
-            "override": decision.override,
-        }
-    )
+    _log_decision("route", body.message, decision)
 
     return RouteResponse(
         activated=decision.activated,
@@ -99,7 +106,7 @@ def route_message(body: RouteRequest) -> RouteResponse:
 )
 def retrieve_chunks(body: RetrieveRequest) -> list[CitedChunkResponse]:
     try:
-        chunks = retrieve(body.domain, body.message, k=body.k)
+        chunks = retrieve(body.domain, body.message, k=body.k, doc_ids=body.doc_ids)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -166,18 +173,7 @@ def http_context(body: HttpContextRequest) -> list[HttpContextItem]:
     override = _detect_override(body.fullInput)
     decision: RouterDecision = route(body.fullInput, override=override)
 
-    log_router_decision(
-        {
-            "endpoint": "context",
-            "message": message_fingerprint(body.fullInput),
-            "activated": decision.activated,
-            "domain": decision.domain,
-            "stage": decision.stage,
-            "confidence": decision.confidence,
-            "matched_signals": decision.matched_signals,
-            "override": decision.override,
-        }
-    )
+    _log_decision("context", body.fullInput, decision)
 
     items: list[HttpContextItem] = []
 

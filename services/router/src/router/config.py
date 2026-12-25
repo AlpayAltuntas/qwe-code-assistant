@@ -22,10 +22,6 @@ EMBED_MODEL = "nomic-embed-text"
 HOST = "127.0.0.1"
 PORT = 8787
 
-# Message content logged for correlation is truncated to this length and
-# never the raw payload beyond it — see docs/threat-model.md I3.
-LOG_EXCERPT_MAX_CHARS = 120
-
 # A log file that reaches this size is rotated; the newest few are kept.
 LOG_MAX_BYTES = 5_000_000
 LOG_KEEP_FILES = 5

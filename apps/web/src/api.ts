@@ -17,6 +17,7 @@ export interface ParseResponse {
 }
 
 export interface Citation {
+  finding: string; // code of the error it belongs to
   doc_id: string;
   section: string;
   sha256: string;

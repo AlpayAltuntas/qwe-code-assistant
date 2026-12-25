@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from router import config, server
+from router.cascade import RouterDecision
 from router.retrieval import CitedChunk
 
 CHUNK = CitedChunk(doc_id="spec.html", sha256="abc", section="BGM", score=0.9, text="spec text")
@@ -11,7 +12,7 @@ CHUNK = CitedChunk(doc_id="spec.html", sha256="abc", section="BGM", score=0.9, t
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setattr(server, "retrieve", lambda domain, message, k=5: [CHUNK])
+    monkeypatch.setattr(server, "retrieve", lambda domain, message, k=5, doc_ids=None: [CHUNK])
     token = config.TOKEN_PATH.read_text()
     return TestClient(server.app, headers={"Authorization": f"Bearer {token}"})
 
@@ -50,8 +51,13 @@ def test_general_override_suppresses_citations(client):
     assert "override" in items[0]["name"]
 
 
-def test_logs_redact_pii(client):
-    message = "ZUGFeRD DE89370400440532013000 a.person@example.com 123456789"
+def test_logs_never_contain_message_text(client, monkeypatch):
+    llm_fallback = RouterDecision(True, "edi", 3, 0.9, ["Muster GmbH"])
+    monkeypatch.setattr(server, "route", lambda message, override=None: llm_fallback)
+    message = "invoice from Muster GmbH"
     client.post("/route", json={"message": message})
-    record = json.loads((config.LOGS_DIR / "router.jsonl").read_text().splitlines()[-1])
-    assert record["message"]["excerpt"] == "ZUGFeRD [redacted] [redacted] [redacted]"
+    client.post("/context", json={"fullInput": message})
+    client.post("/retrieve", json={"message": message, "domain": "edi"})
+    lines = (config.LOGS_DIR / "router.jsonl").read_text().splitlines()[-3:]
+    assert all(json.loads(line)["message"]["length"] == len(message) for line in lines)
+    assert "Muster" not in "".join(lines)

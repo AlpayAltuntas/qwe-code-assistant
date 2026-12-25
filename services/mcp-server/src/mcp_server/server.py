@@ -122,8 +122,8 @@ def validate_with_citation(content: str, format: EdiFormat) -> dict:
     """Validate an invoice. The verdict is always deterministic, never
     inferred by the model: XSD schema plus the official business rules for
     UBL and CII/ZUGFeRD (EN 16931) and UBL-TR (GİB), structure plus
-    arithmetic for EDIFACT and X12. Findings are enriched with cited spec
-    references when the router service is available. For format='zugferd',
+    arithmetic for EDIFACT and X12. Errors come with spec references
+    when the router service is available and has a good match. For format='zugferd',
     `content` must be a base64-encoded PDF."""
     check_size(content)
 
@@ -139,15 +139,11 @@ def validate_with_citation(content: str, format: EdiFormat) -> dict:
     except ParseTimeout as exc:
         return {"error": str(exc)}
 
-    citations = fetch_citations(content, domain="edi", k=3)
     return {
         "format": format,
         "verdict": "invalid" if has_errors(findings) else "valid",
         "findings": _as_dicts(findings),
-        "citations": [
-            {"doc_id": c["doc_id"], "section": c["section"], "sha256": c["sha256"], "score": c["score"]}
-            for c in citations
-        ],
+        "citations": fetch_citations(findings, FORMATS[_text_format(format)].spec_docs),
     }
 
 

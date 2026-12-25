@@ -43,8 +43,12 @@ def upsert_chunks(
     )
 
 
-def query(collection_name: str, embedding: list[float], k: int = 5) -> dict:
+def query(
+    collection_name: str, embedding: list[float], k: int = 5, doc_ids: list[str] | None = None
+) -> dict:
+    """`doc_ids` limits the search to those source documents."""
     collection = get_collection(collection_name)
     if collection.count() == 0:
         return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
-    return collection.query(query_embeddings=[embedding], n_results=k)
+    where = {"source_doc": {"$in": doc_ids}} if doc_ids else None
+    return collection.query(query_embeddings=[embedding], n_results=k, where=where)
