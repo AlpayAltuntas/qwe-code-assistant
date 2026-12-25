@@ -4,11 +4,13 @@ import re
 
 import pytest
 
-from mcp_server import rules
+from mcp_server import rules, ubl_tr
 from mcp_server.formats import FORMATS
+from mcp_server.safe_xml import parse_xml
 from mcp_server.schematron import compile_schematron
 from mcp_server.synth import generate
 from mcp_server.totals import resolve_totals
+from mcp_server.ubl import NSMAP
 
 
 def errors(fmt, text):
@@ -123,3 +125,60 @@ def test_every_facturx_profile_has_a_loadable_rule_set():
 def test_facturx_code_lists_are_applied():
     broken = edit(generate("cii", seed=1), r"<ram:CountryID>[A-Z]{2}", "<ram:CountryID>QQ")
     assert [f for f in rules.check_facturx(broken, "en16931") if f.level == "error"]
+
+
+LEGAL = "LineExtension", "TaxExclusive", "TaxInclusive", "Payable"
+
+
+def turkish_invoice(
+    legal, line="100.00", tax="20.00", invoice_type="SATIS", tax_code="0015", extra="", line_extra="", currency="TRY"
+):
+    """Just the parts the totals check reads."""
+    amounts = "".join(f'<cbc:{n}Amount currencyID="TRY">{v}</cbc:{n}Amount>' for n, v in zip(LEGAL, legal))
+    return parse_xml(f"""<Invoice xmlns="{NSMAP[None]}" xmlns:cac="{NSMAP["cac"]}" xmlns:cbc="{NSMAP["cbc"]}">
+      <cbc:InvoiceTypeCode>{invoice_type}</cbc:InvoiceTypeCode>
+      <cac:TaxTotal><cbc:TaxAmount currencyID="{currency}">{tax}</cbc:TaxAmount><cac:TaxSubtotal><cac:TaxCategory>
+        <cac:TaxScheme><cbc:TaxTypeCode>{tax_code}</cbc:TaxTypeCode></cac:TaxScheme>
+      </cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>{extra}
+      <cac:LegalMonetaryTotal>{amounts}{line_extra and '<cbc:AllowanceTotalAmount currencyID="TRY">10</cbc:AllowanceTotalAmount>'}
+      </cac:LegalMonetaryTotal>
+      <cac:InvoiceLine><cbc:LineExtensionAmount currencyID="TRY">{line}</cbc:LineExtensionAmount>{line_extra}</cac:InvoiceLine>
+    </Invoice>""")
+
+
+WITHHELD = "<cac:WithholdingTaxTotal><cbc:TaxAmount>10.00</cbc:TaxAmount></cac:WithholdingTaxTotal>"
+DISCOUNT = "<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount>10</cbc:Amount></cac:AllowanceCharge>"
+
+
+@pytest.mark.parametrize(
+    "invoice",
+    [
+        dict(legal=(100, 100, 120, 120)),
+        dict(legal=("100.00", "100.00", "120.01", "120.01")),  # rounding
+        dict(legal=(110, 100, 120, 120), line_extra=DISCOUNT),  # goods total before the line discount
+        dict(legal=(100, 100, 120, 120), line_extra=DISCOUNT),  # and after it
+        dict(legal=(100, 100, 120, 110), invoice_type="TEVKIFAT", extra=WITHHELD),
+        dict(legal=(100, 100, 999, 999), currency="EUR"),  # not comparable
+    ],
+)
+def test_ubl_tr_totals_that_add_up(invoice):
+    assert ubl_tr._check_totals(turkish_invoice(**invoice)) == []
+
+
+@pytest.mark.parametrize(
+    "legal, code",
+    [
+        ((90, 90, 110, 110), "line-total-mismatch"),
+        ((100, 80, 100, 100), "net-total-mismatch"),
+        ((100, 100, 130, 130), "tax-total-mismatch"),
+        ((100, 100, 120, 920), "payable-mismatch"),
+    ],
+)
+def test_ubl_tr_totals_that_do_not_add_up(legal, code):
+    assert [(f.level, f.code) for f in ubl_tr._check_totals(turkish_invoice(legal))] == [("error", code)]
+
+
+@pytest.mark.parametrize("special", [{"invoice_type": "IHRACKAYITLI"}, {"tax_code": "0071"}, {"extra": WITHHELD}])
+def test_ubl_tr_totals_are_only_a_warning_on_special_invoices(special):
+    findings = ubl_tr._check_totals(turkish_invoice((100, 100, 120, 100), **special))
+    assert [(f.level, f.code) for f in findings] == [("warning", "payable-mismatch")]

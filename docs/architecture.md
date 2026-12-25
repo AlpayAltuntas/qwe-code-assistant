@@ -84,7 +84,7 @@ A verdict comes from the format's official rules where there are any, never from
 | Format | Rules |
 |---|---|
 | UBL | OASIS UBL 2.1 XSD, then the EN 16931 Schematron |
-| UBL-TR | GİB's XSD, then GİB's Schematron |
+| UBL-TR | GİB's XSD, then GİB's Schematron, then an own totals check (GİB has none): an error on ordinary KDV sales and returns, a warning on withholding, export and other special invoices |
 | CII, ZUGFeRD | CII XSD, then the Factur-X Schematron of the declared profile |
 | EDIFACT, X12 | own structural checks: envelopes, control numbers and counts, mandatory segments, arithmetic |
 
