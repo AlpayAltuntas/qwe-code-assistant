@@ -13,7 +13,7 @@ All six roadmap phases are built. The generalist assistant (chat, edit, autocomp
 | EDIFACT INVOIC D.01B | structure, control counts, amounts |
 | X12 810 | structure, control numbers and counts, amounts |
 | UBL 2.1 | OASIS schema + official EN 16931 rules |
-| UBL-TR 1.2 (e-Fatura / e-Arşiv) | GİB schema + GİB Schematron rules |
+| UBL-TR 1.2 (e-Fatura / e-Arşiv) | GİB schema + GİB Schematron rules, totals |
 | CII | schema + Factur-X / EN 16931 rules |
 | ZUGFeRD / Factur-X | the same, on the XML embedded in the PDF |
 
