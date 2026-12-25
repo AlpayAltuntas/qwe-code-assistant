@@ -96,18 +96,15 @@ _OPTIONAL_TERMS = {
     "contract_reference": "BT-12",
     "order_reference": "BT-13",
     "payment_terms_note": "BT-20",
-    "supplier_tax_id": "BT-31",
-    "supplier_street": "BT-35",
-    "supplier_city": "BT-37",
-    "supplier_postal_zone": "BT-38",
-    "supplier_email": "BT-43",
-    "customer_tax_id": "BT-48",
-    "customer_street": "BT-50",
-    "customer_city": "BT-52",
-    "customer_postal_zone": "BT-53",
-    "customer_email": "BT-58",
     "payment_means_code": "BT-81",
     "payment_id": "BT-83",
+}
+# canonical field, without its supplier_/customer_ prefix -> factur-x party key
+_OPTIONAL_PARTY_KEYS = {
+    "tax_id": "vat_identifier",
+    "street": "addr_l1",
+    "city": "city",
+    "postal_zone": "postcode",
 }
 _OPTIONAL_LINE_TERMS = {
     "item_description": "BT-154",
@@ -120,6 +117,17 @@ def _number(value) -> str:
     """Two decimals if it's a number; otherwise untouched, for the schema to reject."""
     number = to_decimal(value)
     return str(value) if number is None else money(number)
+
+
+def _party(header: dict, role: str) -> dict:
+    party = {
+        "name": header[f"{role}_name"],
+        "country_code": header.get(f"{role}_country_code") or "XX",
+        **{key: header[f"{role}_{f}"] for f, key in _OPTIONAL_PARTY_KEYS.items() if header.get(f"{role}_{f}")},
+    }
+    if header.get(f"{role}_email"):
+        party["contacts"] = [{"email": header[f"{role}_email"]}]
+    return party
 
 
 def build(header: dict, lines: list[dict]) -> tuple[str, list[str]]:
@@ -138,14 +146,11 @@ def build(header: dict, lines: list[dict]) -> tuple[str, list[str]]:
         "BT-3": header.get("invoice_type_code") or "380",
         "BT-5": currency,
         "BT-72": issue_date,
-        "BT-27": header["supplier_name"],
-        "BT-40": header.get("supplier_country_code") or "XX",
-        "BT-44": header["customer_name"],
-        "BT-55": header.get("customer_country_code") or "XX",
+        "BG-4": _party(header, "supplier"),
+        "BG-7": _party(header, "customer"),
         "BT-106": totals.net,
         "BT-109": _number(totals.tax_exclusive),
         "BT-110": _number(totals.tax),
-        "BT-110-1": currency,
         "BT-112": _number(totals.tax_inclusive),
         "BT-115": _number(totals.payable),
         "BG-23": [

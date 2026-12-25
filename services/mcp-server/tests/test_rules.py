@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from mcp_server import rules
 from mcp_server.formats import FORMATS
 from mcp_server.schematron import compile_schematron
 from mcp_server.synth import generate
@@ -111,3 +112,14 @@ def test_missing_tax_rate_is_noted():
     totals = resolve_totals({}, [line("100")])
     assert totals.lines[0]["tax_category_id"] == "Z"
     assert "zero-rated" in totals.notes[0]
+
+
+def test_every_facturx_profile_has_a_loadable_rule_set():
+    text = generate("cii", seed=1)
+    for level in rules._FACTURX_LEVELS:
+        rules.check_facturx(text, level)  # raises if its file is missing or doesn't compile
+
+
+def test_facturx_code_lists_are_applied():
+    broken = edit(generate("cii", seed=1), r"<ram:CountryID>[A-Z]{2}", "<ram:CountryID>QQ")
+    assert [f for f in rules.check_facturx(broken, "en16931") if f.level == "error"]
