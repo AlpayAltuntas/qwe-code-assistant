@@ -113,6 +113,7 @@ def test_wrong_total_is_invalid_in_every_format():
         "edifact": ("MOA+77:", "MOA+77:9", "total-mismatch"),
         "x12": ("TDS*", "TDS*9", "total-mismatch"),
         "ubl": ('<cbc:PayableAmount currencyID="EUR">', '<cbc:PayableAmount currencyID="EUR">9', "BR-CO-16"),
+        "ubl-tr": ('<cbc:PayableAmount currencyID="TRY">', '<cbc:PayableAmount currencyID="TRY">9', "payable-mismatch"),
         "cii": ("<ram:DuePayableAmount>", "<ram:DuePayableAmount>9", "BR-CO-16"),
     }
     for fmt, (old, new, code) in wrong.items():
