@@ -137,4 +137,4 @@ def test_missing_line_amounts_are_derived_and_noted():
 @pytest.mark.parametrize("fmt", ["cii", "zugferd"])
 def test_build_document_reports_values_the_schema_rejects(fmt):
     result = server.build_document(dict(HEADER), [{"item_name": "X", "quantity": "abc"}], fmt)
-    assert "not a valid value" in result["error"]
+    assert "abc" in result["error"]

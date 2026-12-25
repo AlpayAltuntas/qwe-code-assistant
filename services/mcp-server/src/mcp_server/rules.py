@@ -87,7 +87,7 @@ def check_en16931_ubl(xml_text: str) -> list[Finding]:
 def check_facturx(xml_text: str, level: str) -> list[Finding]:
     if level not in _FACTURX_LEVELS:
         return [Finding("warning", "rules-not-checked", f"no business rules available for profile {level!r}")]
-    [sheet] = (_BUNDLED / f"facturx-{level}").glob("*.xsl")
+    [sheet] = (_BUNDLED / f"facturx-{level}").glob("*.xsl*")  # .xsl or .xslt, depending on the profile
     return _svrl_findings(_run(_executable(f"cii-{level}", file=sheet), xml_text))
 
 
