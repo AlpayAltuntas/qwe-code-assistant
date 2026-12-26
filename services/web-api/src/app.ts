@@ -5,6 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 
 import type { Deps } from "./deps.js";
+import { registerAssistantRoutes } from "./routes/assistant.js";
 import { registerDocumentsRoute } from "./routes/documents.js";
 import { registerGenerateRoute } from "./routes/generate.js";
 import { registerHistoryRoute } from "./routes/history.js";
@@ -71,6 +72,7 @@ export async function buildApp(deps: Deps, options: AppOptions): Promise<Fastify
     registerMappingProfilesRoutes(api, deps);
     registerDocumentsRoute(api, deps);
     registerHistoryRoute(api, deps);
+    registerAssistantRoutes(api, deps);
   });
 
   return app;

@@ -17,7 +17,7 @@ All six roadmap phases are built. The generalist assistant (chat, edit, autocomp
 | CII | schema + Factur-X / EN 16931 rules |
 | ZUGFeRD / Factur-X | the same, on the XML embedded in the PDF |
 
-Known limits: `@EDI Router` has to be typed per message ([why](docs/architecture.md#router-design-hybrid-cascade-cheap-first-extensible)), and calling the EDI tools from chat depends on Ollama's tool calling, which was unreliable with this model when last tried. The web app doesn't depend on either.
+Known limits: `@EDI Router` has to be typed per message ([why](docs/architecture.md#router-design-hybrid-cascade-cheap-first-extensible)), and calling the EDI tools from chat depends on Ollama's tool calling, which was unreliable with this model when last tried. The web app doesn't depend on either: its chat uses the [assistant service](services/router/README.md), which works around the second.
 
 ## Prerequisites
 
@@ -91,7 +91,7 @@ All three should stream responses from the local model with no network activity 
 3. **Spec grounding** (`services/router`): cited lookups over the EDIFACT, UBL and CII specs.
 4. **EDI tools** (`services/mcp-server`): MCP server, optional Docker sandbox.
 5. **More formats**: CII, ZUGFeRD/Factur-X, X12 810, UBL-TR, with the official business rules.
-6. **Web app** (`apps/web`, `services/web-api`): generate, inspect, map, create, history.
+6. **Web app** (`apps/web`, `services/web-api`): chat with the assistant, and for e-invoicing generate, inspect, map, create, history.
 
 ## License
 

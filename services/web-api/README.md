@@ -56,6 +56,9 @@ Spawns `services/mcp-server` as a stdio subprocess per call, via `@modelcontextp
 npm run typecheck && npm test
 ```
 
+`npm test` passes `--no-maglev` because some Node versions can hang on exit after the
+tests have passed, waiting for that compiler's thread.
+
 They run the real migrations on an in-memory Postgres (PGlite) with a stand-in for the MCP server, so neither has to be running.
 
 ## Security

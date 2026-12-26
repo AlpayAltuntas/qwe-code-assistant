@@ -32,7 +32,7 @@ export interface ValidateResponse {
   error?: string;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
@@ -45,7 +45,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const detail = await res.text();
     throw new Error(`${path} failed (${res.status}): ${detail}`);
   }
-  return res.json() as Promise<T>;
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await send(path, init)).json() as Promise<T>;
 }
 
 function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -223,6 +227,72 @@ export function fetchHistory(params: {
 
 export function fetchHistorySummary(): Promise<{ counts: HistoryCount[] }> {
   return request("/api/history/summary");
+}
+
+// --- Assistant ---
+
+export interface AssistantModel {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface ChatDocument {
+  id: string;
+  name: string;
+  content: string;
+  base64: boolean;
+}
+
+/** What the service adds to a piece of the answer, see services/router/src/router/chat_api.py. */
+export interface ChatDetails {
+  agent?: { id: string; name: string };
+  tool?: string;
+  result?: Record<string, unknown> | null;
+  document?: ChatDocument;
+  error?: string;
+}
+
+export type ChatPart =
+  | { type: "text"; text: string }
+  | { type: "file"; file: { filename: string; file_data: string } };
+
+export interface ChatRequestMessage {
+  role: "user" | "assistant";
+  content: string | ChatPart[];
+}
+
+export async function fetchAssistantModels(): Promise<AssistantModel[]> {
+  return (await request<{ data: AssistantModel[] }>("/api/assistant/models")).data;
+}
+
+/** Streams one answer. The service keeps nothing, so `messages` is the whole conversation. */
+export async function streamChat(
+  model: string,
+  messages: ChatRequestMessage[],
+  onPiece: (text: string, details?: ChatDetails) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await send("/api/assistant/chat", {
+    method: "POST",
+    body: JSON.stringify({ model, messages }),
+    signal,
+  });
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) throw new Error("the answer was cut off");
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const event of events) {
+      const data = event.replace(/^data: /, "");
+      if (data === "[DONE]") return;
+      const chunk = JSON.parse(data);
+      onPiece(chunk.choices[0].delta.content ?? "", chunk.assistant);
+    }
+  }
 }
 
 export async function checkHealth(): Promise<boolean> {

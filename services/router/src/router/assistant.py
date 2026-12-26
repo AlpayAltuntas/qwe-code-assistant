@@ -161,6 +161,14 @@ def _history(agent: Agent, messages: list[Message], documents: Documents) -> lis
                 text += f"\n\n{file.name}:\n```\n{file.content}\n```"
         history.append({"role": message.role, "content": text})
 
+    known = documents.ids()
+    if known and history[-1]["role"] == "user" and "[doc" not in history[-1]["content"]:
+        # "Is it valid?" - without this the model may ask for the id.
+        history[-1]["content"] += (
+            f"\n\n(Documents in this conversation: {', '.join(known)}. "
+            f"If the message is about a document, it means {known[-1]} unless it says otherwise.)"
+        )
+
     # Drop the oldest messages first, but always keep the last one.
     size = 0
     for index in range(len(history) - 1, -1, -1):

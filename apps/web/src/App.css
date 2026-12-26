@@ -836,3 +836,250 @@
 .hint.history-count {
   margin: 0;
 }
+
+/* Chat */
+.sidebar-nav-title {
+  padding: 16px 10px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chat {
+  max-width: 820px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 32px 32px 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-messages {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-bottom: 24px;
+}
+
+.chat-examples {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-examples button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.chat-examples button:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+.chat-user {
+  align-self: flex-end;
+  max-width: 85%;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-subtle);
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  margin: 2px 6px 2px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+.chat-file button {
+  display: flex;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.chat-agent {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent);
+}
+
+.chat-text {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.chat-text > :first-child {
+  margin-top: 0;
+}
+
+.chat-text > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-text h1,
+.chat-text h2,
+.chat-text h3 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+
+.chat-text a {
+  color: var(--accent);
+}
+
+.chat-text table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.chat-text th,
+.chat-text td {
+  border: 1px solid var(--border);
+  padding: 5px 9px;
+  text-align: left;
+}
+
+.chat-answer code {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  background: var(--surface-sunken);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.chat-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.chat-note svg {
+  vertical-align: -2px;
+}
+
+.chat-verdict {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+.chat-verdict .chat-note {
+  margin-left: 8px;
+}
+
+.chat-verdict ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  line-height: 1.6;
+  color: var(--fg-secondary);
+}
+
+.chat-finding-error::marker {
+  color: var(--danger);
+}
+
+.chat-finding-warning::marker {
+  color: var(--warning);
+}
+
+.chat-document {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.chat-document .code-block {
+  width: 100%;
+}
+
+.chat-composer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 20px;
+  background: var(--bg);
+}
+
+.chat-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+
+.chat-box:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: var(--ring);
+}
+
+.chat-box textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--fg);
+  font: 14px/1.5 var(--font-sans);
+}
+
+.chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-actions select {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+}
+
+.chat-actions-end {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}

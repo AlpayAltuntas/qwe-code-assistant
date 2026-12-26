@@ -173,6 +173,13 @@ def test_service_lines_are_not_fed_back(model, tools):
     assert model.requests[0]["messages"][2]["content"].strip() == "It is wrong."
 
 
+def test_a_follow_up_names_the_documents_so_far(model, tools):
+    model.replies.append("ok")
+    created = Message("assistant", "Here.", [File("doc1.pdf", "JVBERi0x", base64=True)])
+    run([user(EDIFACT), created, user("is it valid?")], "edi")
+    assert "Documents in this conversation: doc1, doc2. " in model.requests[0]["messages"][-1]["content"]
+
+
 def test_a_created_document_is_shown_and_can_be_used_next(model, tools):
     model.call("convert_edifact_to_ubl", content="doc1")
     model.call("validate", content="doc2")

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { checkHealth } from "./api";
 import { AppShell, type Tab } from "./components/AppShell";
 import { PageHeader } from "./components/PageHeader";
+import { ChatTab } from "./components/ChatTab";
 import { CreateTab } from "./components/CreateTab";
 import { GenerateTab } from "./components/GenerateTab";
 import { HistoryTab } from "./components/HistoryTab";
@@ -9,7 +10,7 @@ import { InspectTab } from "./components/InspectTab";
 import { MappingTab } from "./components/MappingTab";
 import "./App.css";
 
-const PAGE_COPY: Record<Tab, { title: string; description: string }> = {
+const PAGE_COPY: Record<Exclude<Tab, "chat">, { title: string; description: string }> = {
   generate: {
     title: "Generate",
     description:
@@ -37,7 +38,7 @@ const PAGE_COPY: Record<Tab, { title: string; description: string }> = {
 };
 
 function App() {
-  const [tab, setTab] = useState<Tab>("generate");
+  const [tab, setTab] = useState<Tab>("chat");
   const [apiConnected, setApiConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -54,18 +55,22 @@ function App() {
     };
   }, []);
 
-  const copy = PAGE_COPY[tab];
-
   return (
     <AppShell activeTab={tab} onTabChange={setTab} apiConnected={apiConnected}>
-      <div className="page">
-        <PageHeader title={copy.title} description={copy.description} />
-        {tab === "generate" && <GenerateTab />}
-        {tab === "inspect" && <InspectTab />}
-        {tab === "mapping" && <MappingTab />}
-        {tab === "create" && <CreateTab />}
-        {tab === "history" && <HistoryTab />}
+      {/* Only hidden, so that the conversation survives a look at another page. */}
+      <div hidden={tab !== "chat"}>
+        <ChatTab />
       </div>
+      {tab !== "chat" && (
+        <div className="page">
+          <PageHeader title={PAGE_COPY[tab].title} description={PAGE_COPY[tab].description} />
+          {tab === "generate" && <GenerateTab />}
+          {tab === "inspect" && <InspectTab />}
+          {tab === "mapping" && <MappingTab />}
+          {tab === "create" && <CreateTab />}
+          {tab === "history" && <HistoryTab />}
+        </div>
+      )}
     </AppShell>
   );
 }
