@@ -32,7 +32,8 @@ uv run pytest   # needs the schemas from Setup; no router or Ollama required
 ## Formats
 
 `edifact`, `x12`, `ubl`, `ubl-tr`, `cii` (raw XML) and `zugferd` (PDF, base64).
-Every tool takes all six, except `map_format`. To add one, write a module and
+Every tool takes all six, except `map_format`. `parse_edi` and
+`validate_with_citation` detect the format if it isn't given. To add one, write a module and
 register it in `formats.py`.
 
 ## Tools

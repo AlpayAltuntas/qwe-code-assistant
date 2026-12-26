@@ -1,9 +1,32 @@
-# Router service
+# Assistant service
 
 Hybrid-cascade domain router + cited RAG retrieval over the EDI/e-invoicing
 spec corpus, described in `docs/architecture.md`. Loopback-only, token-authed
 FastAPI service; see `docs/threat-model.md` (S1/S2/T1/R1/R2/I1-I3) for the
 security rationale behind the design choices below.
+
+## The assistant
+
+An OpenAI-compatible chat API over the local model. Every message is answered by
+one agent; each agent is a folder under [`agents/`](../../agents) with its own
+instructions, tools and documents.
+
+- `GET /v1/models` lists `assistant`, which picks the agent per message, and
+  `assistant-<id>`, which always uses that one.
+- `POST /v1/chat/completions` answers, streamed or not. Streamed chunks have an
+  extra `assistant` object with the agent, tool results and documents. A PDF goes
+  in as a `file` content part.
+
+How it picks: a pattern of an agent in the message decides at once. A keyword, or a
+follow-up to such a message, lets the model choose from the list of agents. Anything
+else goes to `general`. Starting a message with `/<id>` forces an agent.
+
+Documents never pass through the model. An invoice in a message becomes an id such as
+`[doc1: ...]`, and the tool gets the original text. Lines starting with `▸` (verdicts,
+sources) come from the service; the model can't write that character.
+
+Nothing of a conversation is stored. `data/logs/chat.jsonl` records only the agent, the
+tools used, and how long it took.
 
 ## Setup
 

@@ -5,6 +5,7 @@ ZUGFeRD isn't listed: it's CII XML inside a PDF, and server.py unwraps or
 wraps the PDF around the "cii" entry.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -99,3 +100,19 @@ FORMATS: dict[str, Format] = {
         spec_docs=("cii_100pd22b_reusable_aggregate_business_information_entity.xsd",),
     ),
 }
+
+
+def detect_format(content: str) -> str | None:
+    """The format of a document, from how it starts. A base64 PDF is zugferd."""
+    start = content.lstrip("\ufeff \t\r\n")[:20_000]
+    if start.startswith("JVBERi"):  # "%PDF-"
+        return "zugferd"
+    if start.startswith(("UNA", "UNB+", "UNH+")):
+        return "edifact"
+    if start.startswith("ISA"):
+        return "x12"
+    if "CrossIndustryInvoice" in start:
+        return "cii"
+    if start.startswith("<") and "Invoice" in start:
+        return "ubl-tr" if re.search(r"CustomizationID[^>]*>\s*TR", start) else "ubl"
+    return None

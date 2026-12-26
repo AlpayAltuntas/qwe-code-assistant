@@ -13,7 +13,9 @@ dependencies = [
     "fastapi>=0.141.1",
     "httpx>=0.28.1",
     "lxml>=6.1.1",
+    "mcp>=2.4.1",
     "pydantic>=2.13.4",
+    "pyyaml>=6.0",
     "uvicorn[standard]>=0.58.0",
 ]
 
