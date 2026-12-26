@@ -43,7 +43,7 @@ SEARCH_KNOWLEDGE = {
         "description": "Search this agent's reference documents, such as specifications.",
         "parameters": {
             "type": "object",
-            "properties": {"query": {"type": "string", "description": "what to look up, in English"}},
+            "properties": {"query": {"type": "string", "description": "what to look up, in the language of the documents, usually English"}},
             "required": ["query"],
         },
     },

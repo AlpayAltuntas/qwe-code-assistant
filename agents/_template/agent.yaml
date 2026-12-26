@@ -1,0 +1,26 @@
+# Copy this folder to agents/<id>/ and change it. <id> is lower-case letters,
+# digits and dashes. Only name and description are required.
+
+name: Cooking
+
+# The model reads this when it has to choose between agents. Say what belongs
+# here, in one or two sentences.
+description: >-
+  Recipes, ingredients, cooking techniques and kitchen conversions.
+
+# A message containing one of these (regular expressions) goes to this agent
+# straight away. Only use what can't mean anything else.
+patterns:
+  - '(?i)\brecipes?\b'
+
+# One of these (whole words, any case) is only a hint: the model then decides.
+keywords:
+  - cook
+  - bake
+  - oven
+
+# Documents: put .md or .txt files into knowledge/. The agent can then search
+# them. Nothing to set here.
+
+# Tools and document formats need a program that provides them, see
+# agents/README.md. agents/edi/agent.yaml is a complete example.

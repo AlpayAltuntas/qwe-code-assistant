@@ -28,7 +28,7 @@ This is a security-sensitive system: untrusted content (EDI/invoice payloads, in
 
 ### Agents
 
-- Agent folders decide which commands run as tool servers. They are trusted like code and only read from the repository.
+- Agent folders decide which commands run as tool servers. They are trusted like code and only read from the repository. `agents/local-*` is ignored by git, for agents that must not be published.
 - The model can call only the tools its agent lists, and at most five rounds per answer. A document it creates or checks is passed by id, so it can't alter it on the way.
 - The model could claim a verdict in its own words. A real one is on a line starting with `▸`, a character the service strips from everything the model writes.
 - Model output is rendered as Markdown without raw HTML. Images are not loaded, because an image address could carry chat text to another server.

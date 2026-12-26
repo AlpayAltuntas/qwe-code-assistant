@@ -56,7 +56,10 @@ The assistant service (`services/router`) answers each message with one agent. A
 ```
 agents/<id>/agent.yaml        name, description, when to use it, tools, documents
 agents/<id>/instructions.md   its system prompt
+agents/<id>/knowledge/        documents it can search, indexed when they change
 ```
+
+[`agents/README.md`](../agents/README.md) explains how to add one.
 
 - **`general`** answers anything and has no tools.
 - **`edi`** knows e-invoicing. Its tools are those of `services/mcp-server`, its knowledge the spec corpus.

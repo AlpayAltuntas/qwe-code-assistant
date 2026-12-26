@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from router.agents import AGENTS
 from router.embeddings import embed_one
+from router.knowledge import update_index
 from router.vectorstore import query as vector_query
 
 UNTRUSTED_REFERENCE_OPEN = "<<UNTRUSTED_SPEC_REFERENCE doc_id={doc_id} sha256={sha256} section={section}>>"
@@ -39,6 +40,7 @@ def retrieve(
     if agent is None or not agent.knowledge:
         raise ValueError(f"no agent with documents: {agent_id!r}")
 
+    update_index(agent)
     vector = embed_one(message)
     result = vector_query(agent.knowledge, vector, k=k, doc_ids=doc_ids)
 

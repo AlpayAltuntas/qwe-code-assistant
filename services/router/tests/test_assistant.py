@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import shutil
 
 import httpx
 import pytest
@@ -103,6 +104,15 @@ def test_an_agent_needs_only_a_name_a_description_and_instructions(tmp_path):
     (tmp_path / "tax" / "agent.yaml").write_text("name: Tax\ndescription: x\nkeyword: [typo]\n")
     with pytest.raises(ValueError, match="(?s)tax.*keyword"):
         load_agents(tmp_path)
+
+
+def test_the_template_is_a_working_agent_but_not_active(tmp_path):
+    assert "_template" not in AGENTS
+    shutil.copytree(config.AGENTS_DIR / "general", tmp_path / "general")
+    shutil.copytree(config.AGENTS_DIR / "_template", tmp_path / "cooking")
+    agent = load_agents(tmp_path)["cooking"]
+    assert agent.is_certain("a recipe for bread") and agent.is_possible("how do I bake this")
+    assert [p.name for p in agent.knowledge_files] == ["example.md"]
 
 
 # --- Choosing ---
