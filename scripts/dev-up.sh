@@ -63,9 +63,10 @@ fi
 mkdir -p "$LOGS"
 echo "Starting (logs in $LOGS)"
 start ollama http://127.0.0.1:11434/ "$ROOT" ollama serve
-if [ ! -f "$ROOT/services/router/data/chroma/chroma.sqlite3" ]; then
+if [ ! -f "$ROOT/services/router/data/index.sqlite3" ]; then
   echo "  building the EDI spec index (first run only)"
-  (cd "$ROOT/services/router" && uv run router-ingest fetch && uv run router-ingest promote --all &&
+  (cd "$ROOT/services/router" &&
+    if [ ! -f data/manifest.json ]; then uv run router-ingest fetch && uv run router-ingest promote --all; fi &&
     uv run router-ingest index) >"$LOGS/ingest.log" 2>&1 || fail "indexing failed, see $LOGS/ingest.log"
 fi
 start router http://127.0.0.1:8787/health "$ROOT/services/router" .venv/bin/router-serve

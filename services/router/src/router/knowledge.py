@@ -7,10 +7,11 @@ import hashlib
 import re
 import threading
 
+from router import store
 from router.agents import Agent
 from router.embeddings import embed
 from router.parsing import chunk_text
-from router.vectorstore import get_collection
+from router.store import Passage
 
 BATCH = 32
 _lock = threading.Lock()
@@ -32,22 +33,14 @@ def update_index(agent: Agent) -> None:
     if not agent.knowledge_files:
         return
     with _lock:
-        collection = get_collection(agent.knowledge)
-        indexed = {(m["source_doc"], m["sha256"]) for m in collection.get(include=["metadatas"])["metadatas"]}
-        current = {}
-        for path in agent.knowledge_files:
-            if path.exists():
-                current[(path.name, hashlib.sha256(path.read_bytes()).hexdigest())] = path
-        for name, sha256 in indexed - current.keys():
-            collection.delete(where={"$and": [{"source_doc": name}, {"sha256": sha256}]})
-        for name, sha256 in current.keys() - indexed:
-            sections = _sections(current[(name, sha256)].read_text(encoding="utf-8", errors="replace"))
-            texts = [text for _, text in sections]
-            vectors = [v for i in range(0, len(texts), BATCH) for v in embed(texts[i : i + BATCH])]
-            if texts:  # in one go, so that a file is either indexed completely or not at all
-                collection.add(
-                    ids=[f"{name}:{sha256[:16]}:{i}" for i in range(len(texts))],
-                    embeddings=vectors,
-                    documents=texts,
-                    metadatas=[{"source_doc": name, "sha256": sha256, "section": heading} for heading, _ in sections],
-                )
+        indexed = store.documents(agent.knowledge)
+        current = {p.name: (p, hashlib.sha256(p.read_bytes()).hexdigest()) for p in agent.knowledge_files if p.exists()}
+        for name in indexed.keys() - current.keys():
+            store.replace_document(agent.knowledge, name, [], [])
+        for name, (path, sha256) in current.items():
+            if indexed.get(name) == sha256:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            passages = [Passage(name, sha256, heading, chunk) for heading, chunk in _sections(text)]
+            vectors = [v for i in range(0, len(passages), BATCH) for v in embed([p.text for p in passages[i : i + BATCH]])]
+            store.replace_document(agent.knowledge, name, passages, vectors)
