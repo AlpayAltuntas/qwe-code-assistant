@@ -1,5 +1,5 @@
 """UBL 2.1 Invoice: real XSD schema validation (via `xmlschema`) plus a
-document builder used by both map_format/apply_mapping_profile and
+document builder used by convert_invoice, apply_mapping_profile and
 generate_synthetic_invoice.
 
 Validation here is the deterministic ground truth — see

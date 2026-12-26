@@ -297,6 +297,13 @@ async def _search_knowledge(agent: Agent, arguments: dict) -> tuple[dict, Event]
     )
 
 
+def _one_line(value: Any) -> str:
+    """For a line of our own: text from a document must not pass for another one."""
+    text = (", ".join(map(str, value)) or "nothing") if isinstance(value, list) else str(value)
+    text = " ".join(text.replace(MARK, "").replace("*", "").split())
+    return text if len(text) <= 600 else text[:600] + "…"
+
+
 async def _use_tool(
     agent: Agent, tool: Tool, arguments: dict, documents: Documents, file_readers: str
 ) -> tuple[dict, Event]:
@@ -321,7 +328,8 @@ async def _use_tool(
 
     event = Event(tool=tool.name, result=result)
     if tool.headline and "error" not in result:
-        event.text = f"{MARK} **{tool.headline.format_map(result)}**\n\n"
+        shown = {k: _one_line(v) for k, v in result.items()}
+        event.text = f"{MARK} **{tool.headline.format_map(shown)}**\n\n"
     if tool.returns and isinstance(result.get(tool.returns), str):
         content = result[tool.returns]
         is_base64 = result.get("encoding") == "base64"

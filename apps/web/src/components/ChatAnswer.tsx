@@ -56,6 +56,14 @@ function ToolResult({ details }: { details: ChatDetails }) {
       </div>,
     );
   }
+  for (const [key, title] of [["not_carried_over", "Not carried over"], ["notes", "Notes"]]) {
+    const items = result[key];
+    if (Array.isArray(items) && items.length > 0) {
+      parts.push(
+        <Alert key={key} variant={key === "notes" ? "info" : "warning"}>{`${title}: ${items.join(", ")}`}</Alert>,
+      );
+    }
+  }
   if (document) {
     parts.push(
       <div key="document" className="chat-document">

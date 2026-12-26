@@ -106,12 +106,12 @@ def _cents(value: str) -> Decimal | None:
     return None if number is None else number / 100
 
 
-def _groups(segments: list[Segment]) -> tuple[list[Segment], list[list[Segment]]]:
+def group_lines(segments: list[Segment]) -> tuple[list[Segment], list[list[Segment]]]:
     return group_segments(segments, start_tag="IT1", end_tag="TDS")
 
 
 def to_ir(result: ParseResult) -> Node:
-    header, lines = _groups(result.segments)
+    header, lines = group_lines(result.segments)
     root = segments_to_ir(header, lines)
     for segment in root.children:
         if segment.tag == "TDS":  # expose real amounts, not implied-decimal digits
@@ -146,7 +146,7 @@ def _check_envelope(segments: list[Segment], start: str, end: str, start_ref: in
 
 
 def _check_amounts(segments: list[Segment]):
-    header, lines = _groups(segments)
+    header, lines = group_lines(segments)
     ctt = next((s for s in header if s.tag == "CTT"), None)
     if ctt and _get(ctt, 1) != str(len(lines)):
         yield Finding(
