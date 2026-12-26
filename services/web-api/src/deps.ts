@@ -7,6 +7,7 @@ import * as schema from "./db/schema.js";
 export interface Deps {
   db: PgDatabase<PgQueryResultHKT, typeof schema>;
   callTool: <T>(name: string, args: Record<string, unknown>) => Promise<T>;
+  callAssistant: (path: string, init?: RequestInit) => Promise<Response>;
 }
 
 export type ToolInvocation = Omit<typeof schema.toolInvocations.$inferInsert, "id" | "createdAt">;

@@ -1,15 +1,28 @@
-import { FilePlus2, FileSearch, History, Layers, Monitor, Moon, Sparkles, Sun, Waypoints } from "lucide-react";
-import type { ReactNode } from "react";
+import { FilePlus2, FileSearch, History, Layers, MessageSquare, Monitor, Moon, Sparkles, Sun, Waypoints } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
 import { type ThemePreference, useTheme } from "../useTheme";
 
-export type Tab = "generate" | "inspect" | "mapping" | "create" | "history";
+export type Tab = "chat" | "generate" | "inspect" | "mapping" | "create" | "history";
 
-const NAV_ITEMS: { tab: Tab; label: string; icon: ReactNode }[] = [
-  { tab: "generate", label: "Generate", icon: <Sparkles size={16} /> },
-  { tab: "inspect", label: "Inspect & Validate", icon: <FileSearch size={16} /> },
-  { tab: "mapping", label: "Mapping", icon: <Waypoints size={16} /> },
-  { tab: "create", label: "Create", icon: <FilePlus2 size={16} /> },
-  { tab: "history", label: "History", icon: <History size={16} /> },
+interface NavItem {
+  tab: Tab;
+  label: string;
+  icon: ReactNode;
+}
+
+// The chat covers every field. A field with pages of its own gets a group here.
+const NAV_GROUPS: { title?: string; items: NavItem[] }[] = [
+  { items: [{ tab: "chat", label: "Assistant", icon: <MessageSquare size={16} /> }] },
+  {
+    title: "E-invoicing",
+    items: [
+      { tab: "generate", label: "Generate", icon: <Sparkles size={16} /> },
+      { tab: "inspect", label: "Inspect & Validate", icon: <FileSearch size={16} /> },
+      { tab: "mapping", label: "Mapping", icon: <Waypoints size={16} /> },
+      { tab: "create", label: "Create", icon: <FilePlus2 size={16} /> },
+      { tab: "history", label: "History", icon: <History size={16} /> },
+    ],
+  },
 ];
 
 const THEME_OPTIONS: { pref: ThemePreference; icon: ReactNode; label: string }[] = [
@@ -36,22 +49,27 @@ export function AppShell({ activeTab, onTabChange, apiConnected, children }: App
             <Layers size={17} strokeWidth={2.25} />
           </span>
           <div>
-            <div className="brand-title">EDI Toolkit</div>
+            <div className="brand-title">Assistant</div>
             <div className="brand-subtitle">local &amp; private</div>
           </div>
         </div>
 
         <nav className="sidebar-nav">
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.tab}
-              className={`sidebar-nav-item ${activeTab === item.tab ? "active" : ""}`}
-              onClick={() => onTabChange(item.tab)}
-              type="button"
-            >
-              {item.icon}
-              {item.label}
-            </button>
+          {NAV_GROUPS.map((group) => (
+            <Fragment key={group.title ?? ""}>
+              {group.title && <div className="sidebar-nav-title">{group.title}</div>}
+              {group.items.map((item) => (
+                <button
+                  key={item.tab}
+                  className={`sidebar-nav-item ${activeTab === item.tab ? "active" : ""}`}
+                  onClick={() => onTabChange(item.tab)}
+                  type="button"
+                >
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </Fragment>
           ))}
         </nav>
 

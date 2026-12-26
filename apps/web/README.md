@@ -1,6 +1,6 @@
 # Web UI
 
-React + Vite SPA giving the EDI/e-invoicing specialist layer a standalone visual surface, alongside (not instead of) the VS Code/Continue interface. Talks only to `services/web-api` — never to Ollama, the router, or the MCP server directly.
+React + Vite SPA with the assistant's chat and the e-invoicing pages, alongside (not instead of) the VS Code/Continue interface. Talks only to `services/web-api` — never to Ollama, the router, or the MCP server directly.
 
 ## Setup
 
@@ -21,6 +21,10 @@ copy-to-clipboard, Field variants), built on CSS custom-property tokens
 one accent color, monospace for EDI/XML content.
 
 ## Pages
+
+- **Assistant** — the start page: a chat that picks the right agent per message, or the one you choose. Attach text files or PDFs up to 512 KB. Tool results show by what they contain (a verdict, a document, sources), so a new agent needs no code here. Chats live in the open page only; reloading it or "New chat" clears them.
+
+The others belong to e-invoicing:
 
 - **Generate** — form-driven synthetic test-invoice generation in any of the six formats, with download.
 - **Inspect & Validate** — drag-drop or paste a message, see it parsed segment-by-segment / element-by-element, get a deterministic validation verdict with findings and spec citations.

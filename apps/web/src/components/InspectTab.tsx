@@ -7,17 +7,9 @@ import {
   type ParseResponse,
   type ValidateResponse,
 } from "../api";
+import { fileToBase64 } from "../files";
 import { FORMAT_OPTIONS } from "../formats";
 import { Alert, Badge, Button, EmptyState, SelectField, TextArea } from "./ui";
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve((reader.result as string).split(",")[1] ?? "");
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
 
 const FINDING_ICON = { error: <XCircle size={14} />, warning: <AlertTriangle size={14} />, info: <CheckCircle2 size={14} /> };
 

@@ -21,11 +21,17 @@ const pg = new PGlite(); // real Postgres, in memory
 const db = drizzle(pg, { schema });
 let toolCalls: { name: string; args: Record<string, unknown> }[] = [];
 let toolResult: unknown = {};
+let assistantCalls: { path: string; init: RequestInit | undefined }[] = [];
+let assistantReply: () => Response = () => new Response();
 const deps: Deps = {
   db,
   callTool: async <T>(name: string, args: Record<string, unknown>) => {
     toolCalls.push({ name, args });
     return toolResult as T;
+  },
+  callAssistant: async (path, init) => {
+    assistantCalls.push({ path, init });
+    return assistantReply();
   },
 };
 let app: FastifyInstance;
@@ -46,6 +52,7 @@ before(async () => {
 });
 beforeEach(async () => {
   toolCalls = [];
+  assistantCalls = [];
   toolResult = {};
   await pg.exec("TRUNCATE tool_invocations, mapping_profiles");
 });
@@ -67,6 +74,8 @@ describe("security", () => {
       ["DELETE", "/api/mapping-profiles/1"],
       ["GET", "/api/history"],
       ["GET", "/api/history/summary"],
+      ["GET", "/api/assistant/models"],
+      ["POST", "/api/assistant/chat"],
     ] as const) {
       assert.equal((await call(method, url, undefined, { authorization: "Bearer wrong" })).statusCode, 401, url);
     }
@@ -193,5 +202,40 @@ describe("history", () => {
     assert.equal((await call("GET", "/api/history?verdict=maybe")).statusCode, 400);
     const { counts } = (await call("GET", "/api/history/summary")).json();
     assert.equal(counts.length, 2);
+  });
+});
+
+describe("assistant", () => {
+  const chat = { model: "assistant", messages: [{ role: "user", content: "SECRET" }] };
+
+  it("streams the answer through and stores nothing", async () => {
+    assistantReply = () => new Response('data: {"a":1}\n\ndata: [DONE]\n\n');
+    const res = await call("POST", "/api/assistant/chat", chat, { origin: ORIGIN });
+    assert.equal(res.body, 'data: {"a":1}\n\ndata: [DONE]\n\n');
+    assert.match(String(res.headers["content-type"]), /event-stream/);
+    assert.equal(res.headers["access-control-allow-origin"], ORIGIN);
+    assert.equal(assistantCalls[0]?.path, "/v1/chat/completions");
+    assert.deepEqual(JSON.parse(String(assistantCalls[0]?.init?.body)), { ...chat, stream: true });
+    assert.equal((await pg.query("SELECT * FROM tool_invocations")).rows.length, 0);
+  });
+
+  it("accepts documents larger than the other routes do, up to a limit", async () => {
+    assistantReply = () => new Response("ok");
+    const sized = (mb: number) => ({ ...chat, messages: ["x".repeat(mb * 1024 * 1024)] });
+    assert.equal((await call("POST", "/api/assistant/chat", sized(3))).statusCode, 200);
+    assert.equal((await call("POST", "/api/assistant/chat", sized(7))).statusCode, 413);
+  });
+
+  it("reports problems", async () => {
+    assert.equal((await call("POST", "/api/assistant/chat", { messages: [] })).statusCode, 400);
+    assistantReply = () => new Response("no such model", { status: 404 });
+    assert.equal((await call("POST", "/api/assistant/chat", chat)).statusCode, 404);
+    assistantReply = () => {
+      throw new TypeError("fetch failed");
+    };
+    for (const res of [await call("POST", "/api/assistant/chat", chat), await call("GET", "/api/assistant/models")]) {
+      assert.equal(res.statusCode, 502);
+      assert.match(res.json().error, /isn't running/);
+    }
   });
 });
