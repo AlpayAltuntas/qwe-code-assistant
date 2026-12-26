@@ -146,10 +146,11 @@ prompts:
       Validate this e-invoice, then explain each finding and how to fix it.
 
   - name: edi-map
-    description: Convert an EDIFACT INVOIC to UBL (attach or paste it)
+    description: Convert an e-invoice to another format (attach or paste it, name the format)
     prompt: |
-      Convert this EDIFACT INVOIC message to UBL. List what could not be mapped
-      and what the validation found.
+      Convert this e-invoice to the format I name (EDIFACT, X12, UBL, UBL-TR, CII or
+      ZUGFeRD). Ask if I didn't name one. List what could not be carried over and
+      what the validation found.
 
   - name: edi-testdata
     description: Generate a fictional test invoice (name the format)

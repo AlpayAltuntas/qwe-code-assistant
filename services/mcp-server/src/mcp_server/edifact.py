@@ -402,16 +402,18 @@ def write_segments(rows: list[tuple[str, list[list[str]]]], separators: dict[str
     return "\n".join(lines)
 
 
-# Canonical fields (see mapping.py) this builder has a place for. Addresses,
-# references and payment terms are left out of this simplified D01B INVOIC and
+# Canonical fields (see mapping.py) this builder has a place for. The others are
 # reported as "not representable" rather than guessed at.
+_PARTY_FIELDS = ("name", "street", "city", "postal_zone", "country_code", "tax_id", "email")
 SUPPORTED_HEADER_FIELDS = {
     "invoice_id",
     "issue_date",
+    "due_date",
     "invoice_type_code",
     "currency",
-    "supplier_name",
-    "customer_name",
+    "order_reference",
+    "contract_reference",
+    *(f"{party}_{f}" for party in ("supplier", "customer") for f in _PARTY_FIELDS),
     "tax_exclusive_amount",
     "tax_total_amount",
     "tax_category_id",
@@ -421,7 +423,10 @@ SUPPORTED_HEADER_FIELDS = {
 SUPPORTED_LINE_FIELDS = {
     "item_name",
     "item_description",
+    "buyers_item_id",
+    "sellers_item_id",
     "quantity",
+    "unit_code",
     "price_amount",
     "line_extension_amount",
     "tax_category_id",
@@ -435,6 +440,19 @@ def _iso_to_ccyymmdd(value: str) -> str:
     return value
 
 
+def _party_rows(header: dict, party: str, qualifier: str) -> list[tuple[str, list[list[str]]]]:
+    name, street, city, postal, country, tax_id, email = (header.get(f"{party}_{f}") or "" for f in _PARTY_FIELDS)
+    address = [[qualifier], ["", "", "9"], [""], [name], [street], [city], [""], [postal], [country]]
+    while address[-1] == [""]:
+        address.pop()
+    rows = [("NAD", address)]
+    if tax_id:
+        rows.append(("RFF", [["VA", tax_id]]))
+    if email:
+        rows += [("CTA", [["IC"]]), ("COM", [[email, "EM"]])]
+    return rows
+
+
 def build_edifact_invoic(header: dict, lines: list[dict]) -> tuple[str, list[str]]:
     """Builds a D01B INVOIC message from canonical header/line dicts.
     Returns (text, notes)."""
@@ -443,15 +461,24 @@ def build_edifact_invoic(header: dict, lines: list[dict]) -> tuple[str, list[str
         ("UNH", [["1"], ["INVOIC", "D", "01B", "UN"]]),
         ("BGM", [[header.get("invoice_type_code") or "380"], [header["invoice_id"]]]),
         ("DTM", [["137", _iso_to_ccyymmdd(header["issue_date"]), "102"]]),
-        ("NAD", [["SU"], ["", "", "9"], [""], [header["supplier_name"]]]),
-        ("NAD", [["BY"], ["", "", "9"], [""], [header["customer_name"]]]),
-        ("CUX", [["2", header.get("currency") or "EUR", "4"]]),
     ]
+    for qualifier, name in (("ON", "order_reference"), ("CT", "contract_reference")):
+        if header.get(name):
+            rows.append(("RFF", [[qualifier, header[name]]]))
+    rows += _party_rows(header, "supplier", "SU") + _party_rows(header, "customer", "BY")
+    rows.append(("CUX", [["2", header.get("currency") or "EUR", "4"]]))
+    if header.get("due_date"):
+        rows += [("PAT", [["1"]]), ("DTM", [["13", _iso_to_ccyymmdd(header["due_date"]), "102"]])]
     for i, line in enumerate(totals.lines, start=1):
         rows += [
             ("LIN", [[str(i)], [""], [line["item_name"], "EN"]]),
+            *(
+                ("PIA", [["1"], [line[name], kind]])
+                for name, kind in (("sellers_item_id", "SA"), ("buyers_item_id", "IN"))
+                if line.get(name)
+            ),
             ("IMD", [["F"], [""], ["", "", "", line.get("item_description") or line["item_name"]]]),
-            ("QTY", [["47", str(line["quantity"])]]),
+            ("QTY", [["47", str(line["quantity"]), *([line["unit_code"]] if line.get("unit_code") else [])]]),
             ("MOA", [["203", str(line["line_extension_amount"])]]),
             ("PRI", [["AAA", str(line["price_amount"])]]),
             _tax_row(line["tax_percent"], line["tax_category_id"]),

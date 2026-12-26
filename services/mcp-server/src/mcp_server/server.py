@@ -12,11 +12,10 @@ from typing import Literal
 from mcp.server.mcpserver import MCPServer
 
 from mcp_server.citations import fetch_citations
-from mcp_server.edifact import tokenize as edifact_tokenize
 from mcp_server.findings import Finding, has_errors
 from mcp_server.formats import FORMATS, detect_format
 from mcp_server.limits import ParseTimeout, check_size, run_with_timeout
-from mcp_server.mapping import build_target, describe_source_fields, map_edifact_invoic_to_ubl, run_mapping
+from mcp_server.mapping import build_target, convert, describe_source_fields, run_mapping
 from mcp_server.safe_xml import parse_xml
 from mcp_server.synth import generate
 from mcp_server.zugferd import UnreadablePdfError, assemble_pdf, extract_cii_from_pdf
@@ -162,37 +161,43 @@ def validate_with_citation(content: str, format: AnyFormat = "auto") -> dict:
 
 
 @server.tool()
-def map_format(
-    content: str,
-    from_format: Literal["edifact"] = "edifact",
-    to_format: Literal["ubl"] = "ubl",
-) -> dict:
-    """Draft a mapping of an EDIFACT INVOIC message to a UBL Invoice
-    document. Covers the common field correspondences (BGM, DTM issue
-    date, NAD buyer/seller, MOA totals and line amounts, LIN/IMD/QTY/PRI
-    line items) — not the full spec. Returns text only; never writes to
-    the user's files (apply it yourself via a normal diff/edit)."""
+def convert_invoice(content: str, to_format: EdiFormat, from_format: AnyFormat = "auto") -> dict:
+    """Convert an invoice from any supported format to any other. The result is
+    a draft: `verdict` and `findings` are the validator's on the result,
+    `not_carried_over` lists what the source contains and the result doesn't.
+    Works for the fields ordinary invoices use. For 'zugferd', content is a
+    base64-encoded PDF, on both sides."""
     check_size(content)
-    if from_format != "edifact" or to_format != "ubl":
-        return {"error": "only edifact -> ubl is supported in this pass"}
+    if from_format == "auto":
+        from_format = detect_format(content)
+        if from_format is None:
+            return UNKNOWN_FORMAT
+    source, target = _text_format(from_format), _text_format(to_format)
+    if from_format == to_format:
+        return {"error": f"this is already {to_format}"}
 
-    def _map():
-        result = edifact_tokenize(content)
-        return map_edifact_invoic_to_ubl(result)
+    def _convert():
+        text = _text_from_content(content, from_format)
+        source_is_valid = not has_errors(FORMATS[source].validate(text))
+        result = convert(text, source, target)
+        return source_is_valid, result, FORMATS[target].validate(result.output)
 
     try:
-        mapping = run_with_timeout(_map)
+        source_is_valid, result, findings = run_with_timeout(_convert)
     except ParseTimeout as exc:
         return {"error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - reported, not raised, to the caller
+        return {"error": f"could not convert: {exc}"}
 
-    if mapping.xml is None:
-        return {"error": "mapping incomplete", "notes": mapping.notes, "unmapped_segments": mapping.unmapped_segments}
-
+    notes = result.notes if source_is_valid else ["the original document is not valid itself", *result.notes]
     return {
-        "ubl_xml": mapping.xml,
-        "notes": mapping.notes,
-        "unmapped_segments": mapping.unmapped_segments,
-        "validation": _as_dicts(FORMATS["ubl"].validate(mapping.xml)),
+        "from_format": from_format,
+        "format": to_format,
+        "verdict": "invalid" if has_errors(findings) else "valid",
+        "findings": _as_dicts(findings),
+        "not_carried_over": result.not_carried_over,
+        "notes": notes,
+        **_as_content(result.output, to_format),
     }
 
 
@@ -231,8 +236,8 @@ def apply_mapping_profile(
     to_format: EdiFormat = "ubl",
 ) -> dict:
     """Apply a user-specified field mapping (built via describe_mapping_
-    source_fields + the web UI's Mapping tab, not the automatic map_format
-    correspondence table) to a document in any supported format,
+    source_fields + the web UI's Mapping tab, not the automatic
+    convert_invoice) to a document in any supported format,
     producing output in any other. Each entry in field_mappings
     is {"target_field": str, "source": {...}}. `source` is either
     {"kind": "field", "ref": {"parent_tag": str, "tag": str, "occurrence":

@@ -1,9 +1,9 @@
 # MCP server
 
 Exposes the EDI/e-invoicing toolset as seven typed, allowlisted MCP tools over
-stdio. Two clients launch it: Continue, via the `mcpServers:` entry in
-`apps/vscode-config/config.yaml`, and the web app's API
-(`services/web-api`), which spawns it per call the same way. No generic
+stdio. Two clients launch it: the assistant service
+(`services/router`), which keeps it running, and the web app's API
+(`services/web-api`), which starts it per call. No generic
 shell/code-execution tool exists — see `docs/threat-model.md` E1.
 
 ## Setup
@@ -16,8 +16,7 @@ uv run mcp-fetch-schemas   # downloads the OASIS UBL 2.1 and GİB UBL-TR rules i
 The EN 16931, CII and Factur-X rules are bundled inside the `factur-x`
 dependency. `schemas/` isn't committed; the files belong to OASIS and GİB.
 
-Continue starts the server itself (`uv run --directory <path> edi-mcp-server`)
-— there's no separate process to launch by hand. To run/test it standalone:
+Its clients start it, there's no separate process to launch. To run it standalone:
 
 ```sh
 uv run edi-mcp-server
@@ -32,8 +31,8 @@ uv run pytest   # needs the schemas from Setup; no router or Ollama required
 ## Formats
 
 `edifact`, `x12`, `ubl`, `ubl-tr`, `cii` (raw XML) and `zugferd` (PDF, base64).
-Every tool takes all six, except `map_format`. `parse_edi` and
-`validate_with_citation` detect the format if it isn't given. To add one, write a module and
+Every tool takes all six. `parse_edi`, `validate_with_citation` and
+`convert_invoice` detect the format if it isn't given. To add one, write a module and
 register it in `formats.py`.
 
 ## Tools
@@ -46,13 +45,13 @@ register it in `formats.py`.
   comes from the model (docs/threat-model.md T2). When the router is running,
   each of the first five errors is looked up in its format's spec and cited if
   there is a good match. The invoice itself is not sent to the router.
-- **`map_format(content, from_format, to_format)`** — EDIFACT INVOIC → UBL
-  Invoice only. Covers the common
-  field correspondences (BGM, DTM issue date, NAD buyer/seller, MOA
-  totals/line amounts, LIN/IMD/QTY/PRI line items) — not the full spec;
-  unmapped segments and mapping notes are returned alongside the draft so
-  nothing is silently dropped. Returns text only — never writes to the
-  user's files (docs/threat-model.md T3).
+- **`convert_invoice(content, to_format, from_format)`** — any format to any
+  other. `readers.py` reads the source into the canonical fields, the builders
+  write the target. Returns the draft, the validator's verdict on it, and
+  `not_carried_over`: everything the source states and the result doesn't, worked
+  out by the program. Amounts are kept as stated, never corrected, so a
+  discount that can't be carried over shows up as a failed total. Never writes
+  to the user's files (docs/threat-model.md T3).
 - **`generate_synthetic_invoice(format, num_lines, seed)`** — Faker-sourced
   fictional invoice, never derived from real data. `format="zugferd"`
   returns a base64-encoded PDF/A-3 with a schema-valid CII XML embedded
@@ -70,8 +69,8 @@ register it in `formats.py`.
   segment/element/component shape and XML's real nesting both convert into
   one shared tree before anything gets addressed.
 - **`apply_mapping_profile(content, field_mappings, from_format, to_format)`**
-  — `map_format`'s user-driven sibling:
-  instead of one hardcoded correspondence table, applies field mappings a
+  — `convert_invoice`'s user-driven sibling:
+  instead of the built-in meaning of each field, applies field mappings a
   user built themselves (the web UI's Mapping tab, via
   `describe_mapping_source_fields`). `from_format`/`to_format` can each be
   any format, independently. Each field_mappings
@@ -82,8 +81,8 @@ register it in `formats.py`.
   fields (dates, references, payment terms/means, full addresses, tax IDs,
   tax totals) and ~10 line fields (`line.<subfield>`, e.g. `line.item_name`)
   — see `mapping.py`'s `HEADER_TARGET_FIELDS` / `LINE_SUBFIELDS` for the
-  full list; not every field has a home in every target format (this
-  EDIFACT builder has no address fields, for instance) — what got dropped
+  full list; not every field has a home in every target format (X12 has none for
+  a contract reference, for instance) — what got dropped
   is reported in the response's `notes`, never silently discarded. Line
   targets are applied once per detected line-item group in the *actual*
   input document, so one mapping definition produces however many output
@@ -111,8 +110,7 @@ scripts/sandbox-mcp.sh --build   # from the repository root; again after changes
 
 `scripts/sandbox-mcp.sh` then serves the same tools from a container with no
 network, a read-only filesystem, no capabilities and bounded resources. Set
-`MCP_SANDBOX=docker` for the web API, or use the script as the `command` in
-Continue's `mcpServers:` entry. There are no citations in this mode, since the
+`MCP_SANDBOX=docker` for the web API, or start everything with `scripts/dev-up.sh --sandbox`. There are no citations in this mode, since the
 router can't be reached.
 
 ## Known limitations
@@ -120,10 +118,10 @@ router can't be reached.
 - Invoices only: no orders, despatch advice, credit-note documents or CONTRL/997
   acknowledgements. EDIFACT and X12 are checked against the parts of the standard
   an invoice uses, not against a trading partner's own guideline.
+- Conversion covers the fields ordinary invoices use. Discounts, charges, prepayments,
+  bank details and free texts are reported as not carried over.
 - UBL-TR documents are unsigned drafts. They validate with an `unsigned` warning;
   the issuer's financial seal and submission to GİB are out of scope.
 - A generated ZUGFeRD PDF has a blank page. The embedded XML is the content.
 - A timed-out parse can't be killed in-process, only abandoned. The Docker
   sandbox bounds what it can use.
-- Calling the tools through Continue depends on Ollama's tool calling, see
-  `docs/architecture.md`.

@@ -108,7 +108,7 @@ def test_constants_apply_to_header_and_every_line():
 def test_problems_are_noted_not_silently_dropped():
     profile = [m for m in make_profile("ubl") if m["target_field"] != "currency"] + [
         {"target_field": "nonsense", "source": {"kind": "constant", "value": "x"}},
-        {"target_field": "supplier_city", "source": {"kind": "constant", "value": "Hamburg"}},
+        {"target_field": "buyer_reference", "source": {"kind": "constant", "value": "X-1"}},
         {
             "target_field": "currency",
             "source": {"kind": "field", "ref": {"parent_tag": "No", "tag": "Such", "occurrence": 1}},
@@ -117,7 +117,7 @@ def test_problems_are_noted_not_silently_dropped():
     notes = "\n".join(server.apply_mapping_profile(build("ubl", 1), profile, "ubl", "edifact")["notes"])
     assert "nonsense: unknown target field" in notes
     assert "currency: source not found" in notes
-    assert "dropped: supplier_city" in notes
+    assert "dropped: buyer_reference" in notes
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

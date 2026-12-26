@@ -35,7 +35,7 @@ def test_tool_allowlist():
     assert {t.name for t in tools} == {
         "parse_edi",
         "validate_with_citation",
-        "map_format",
+        "convert_invoice",
         "describe_mapping_source_fields",
         "apply_mapping_profile",
         "build_document",
@@ -99,15 +99,6 @@ def test_zugferd_pdf_embeds_the_returned_xml():
     assert xml == result["cii_xml"]
 
 
-def test_map_format_produces_valid_ubl():
-    content = server.generate_synthetic_invoice("edifact", num_lines=3, seed=1)["content"]
-    result = server.map_format(content)
-    # EDIFACT carries no postal addresses here, which EN 16931 insists on.
-    errors = {f["code"] for f in result["validation"] if f["level"] == "error"}
-    assert errors and errors <= {"BR-08", "BR-10", "BR-CO-25", "BR-CO-26", "BR-S-02"}
-    assert server.describe_mapping_source_fields(result["ubl_xml"], "ubl")["line_count"] == 3
-
-
 def test_wrong_total_is_invalid_in_every_format():
     wrong = {
         "edifact": ("MOA+77:", "MOA+77:9", "total-mismatch"),
@@ -122,12 +113,6 @@ def test_wrong_total_is_invalid_in_every_format():
         result = server.validate_with_citation(content.replace(old, new), fmt)
         assert result["verdict"] == "invalid"
         assert code in [f["code"] for f in result["findings"]]
-
-
-def test_map_format_reports_missing_fields():
-    result = server.map_format("UNH+1+INVOIC:D:01B:UN'UNT+2+1'")
-    assert result["error"] == "mapping incomplete"
-    assert "invoice id" in result["notes"][-1]
 
 
 def test_oversized_input_is_rejected():

@@ -22,7 +22,7 @@ An agent is a folder with instructions, documents and tools. [Adding one](agents
 | CII | schema + Factur-X / EN 16931 rules |
 | ZUGFeRD / Factur-X | the same, on the XML embedded in the PDF |
 
-Known limits: in chat, only EDIFACT to UBL can be converted so far (the web app's Mapping page does any pair). It is a local model: its explanations can be wrong, the validator's verdict above them is not its own.
+Known limits: converting covers the fields ordinary invoices use, and lists whatever it could not carry over. The assistant is a local model: its explanations can be wrong, the validator's verdict above them is not its own.
 
 ## Prerequisites
 

@@ -72,12 +72,13 @@ tools:
     description: Break an invoice down into its segments or elements, to answer questions about its content.
     document: content
     hide: [format]
-  - tool: map_format
-    name: convert_edifact_to_ubl
-    description: Convert an EDIFACT INVOIC document to a UBL invoice. No other conversion is available here.
+  - tool: convert_invoice
+    name: convert
+    description: Convert an invoice to another format. The result is checked, no need to validate it again.
     document: content
-    hide: [from_format, to_format]
-    returns: ubl_xml
+    hide: [from_format]
+    returns: content
+    headline: 'Converted from {from_format} to {format}. Validator verdict on the result: {verdict}. Not carried over: {not_carried_over}'
   - tool: generate_synthetic_invoice
     name: generate_test_invoice
     description: Create a fictional test invoice in the given format.
