@@ -1,22 +1,32 @@
-"""Local-only FastAPI service exposing the router and retrieval endpoints.
+"""Local-only FastAPI service: the assistant (chat_api.py), and the routing and
+retrieval endpoints below.
 
 Bound to 127.0.0.1 only (docs/threat-model.md S1) and gated by a
-shared-secret token (docs/threat-model.md S2). Never executes tools
-itself — it only decides *whether* the specialist layer engages and
-returns cited spec chunks.
+shared-secret token (docs/threat-model.md S2). Tools run in the agents' MCP
+servers, never in this process.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from router import chat_api, tool_server
 from router.auth import ensure_token, verify_token
 from router.cascade import RouterDecision, route
 from router.logging_utils import log_router_decision, message_fingerprint
 from router.retrieval import retrieve
 
-app = FastAPI(title="EDI Router Service", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await tool_server.close_all()
+
+
+app = FastAPI(title="Local assistant", version="0.2.0", lifespan=lifespan)
 
 _token = ensure_token()
 
@@ -43,6 +53,9 @@ def _log_decision(endpoint: str, message: str, decision: RouterDecision) -> None
             "override": decision.override,
         }
     )
+
+
+app.include_router(chat_api.api, dependencies=[Depends(require_auth)])
 
 
 class RouteRequest(BaseModel):

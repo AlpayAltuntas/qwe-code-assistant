@@ -14,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp_server.citations import fetch_citations
 from mcp_server.edifact import tokenize as edifact_tokenize
 from mcp_server.findings import Finding, has_errors
-from mcp_server.formats import FORMATS
+from mcp_server.formats import FORMATS, detect_format
 from mcp_server.limits import ParseTimeout, check_size, run_with_timeout
 from mcp_server.mapping import build_target, describe_source_fields, map_edifact_invoic_to_ubl, run_mapping
 from mcp_server.safe_xml import parse_xml
@@ -22,6 +22,9 @@ from mcp_server.synth import generate
 from mcp_server.zugferd import UnreadablePdfError, assemble_pdf, extract_cii_from_pdf
 
 EdiFormat = Literal["edifact", "x12", "ubl", "ubl-tr", "cii", "zugferd"]
+AnyFormat = Literal["auto", "edifact", "x12", "ubl", "ubl-tr", "cii", "zugferd"]
+
+UNKNOWN_FORMAT = {"error": "not recognised as EDIFACT, X12, UBL, UBL-TR, CII or a ZUGFeRD PDF"}
 
 
 def _text_format(format: EdiFormat) -> str:
@@ -45,7 +48,7 @@ def _text_from_content(content: str, format: EdiFormat) -> str:
     """The document's text: `content` itself, or for zugferd the CII XML
     embedded in the base64-encoded PDF."""
     if format != "zugferd":
-        return content
+        return content.lstrip("\ufeff \t\r\n")  # often there after pasting; XML parsers reject it
     try:
         pdf_bytes = base64.b64decode(content)
     except ValueError as exc:
@@ -85,12 +88,16 @@ server = MCPServer(
 
 
 @server.tool()
-def parse_edi(content: str, format: EdiFormat) -> dict:
+def parse_edi(content: str, format: AnyFormat = "auto") -> dict:
     """Parse an invoice and explain it segment-by-segment (EDIFACT INVOIC,
     X12 810) or element-by-element (UBL, UBL-TR, CII). For format='zugferd',
     `content` must be a base64-encoded PDF (the embedded CII XML is
     extracted automatically)."""
     check_size(content)
+    if format == "auto":
+        format = detect_format(content)
+        if format is None:
+            return UNKNOWN_FORMAT
 
     def _parse() -> dict:
         spec = FORMATS[_text_format(format)]
@@ -118,7 +125,7 @@ def parse_edi(content: str, format: EdiFormat) -> dict:
 
 
 @server.tool()
-def validate_with_citation(content: str, format: EdiFormat) -> dict:
+def validate_with_citation(content: str, format: AnyFormat = "auto") -> dict:
     """Validate an invoice. The verdict is always deterministic, never
     inferred by the model: XSD schema plus the official business rules for
     UBL and CII/ZUGFeRD (EN 16931) and UBL-TR (GİB), structure plus
@@ -126,6 +133,10 @@ def validate_with_citation(content: str, format: EdiFormat) -> dict:
     when the router service is available and has a good match. For format='zugferd',
     `content` must be a base64-encoded PDF."""
     check_size(content)
+    if format == "auto":
+        format = detect_format(content)
+        if format is None:
+            return UNKNOWN_FORMAT
 
     def _validate() -> list[Finding]:
         try:

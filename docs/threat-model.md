@@ -26,6 +26,13 @@ This is a security-sensitive system: untrusted content (EDI/invoice payloads, in
 | I4 | Postgres credentials/connection string committed to the repo or left in a world-readable default | Info Disclosure | Credentials generated at local setup time into a `.env` excluded from git (`.env.example` is the committed template — see the gitignore fix noted in Phase 6's history, the original `.env.*` pattern accidentally excluded `.env.example` too). Postgres bound to loopback only. **Note**: Phase 6 ended up using an existing native Postgres.app instance on this machine rather than a fresh Docker container (see docs/architecture.md's Phase 6 build note) — still loopback-only and a dedicated low-privilege role, but without Docker's process-level isolation from the rest of the host. |
 | E3 | The web UI's Fastify API bypasses the tool allowlist/validator path — e.g. writing a "validated" verdict to Postgres without actually invoking the deterministic validator | Elevation of Privilege | Fastify has no independent EDI logic — it is a thin client of the same MCP tool contract Continue uses (same allowlist, same typed schemas); audit records may only be written as the direct result of a tool call response, never authored ad hoc by the API layer |
 
+### Agents
+
+- Agent folders decide which commands run as tool servers. They are trusted like code and only read from the repository.
+- The model can call only the tools its agent lists, and at most five rounds per answer. A document it creates or checks is passed by id, so it can't alter it on the way.
+- The model could claim a verdict in its own words. A real one is on a line starting with `▸`, a character the service strips from everything the model writes.
+- Which agent answers is chosen from a fixed list, so a manipulated message can at worst reach the wrong agent.
+
 ### Auto-router as an attack surface
 
 The router only ever computes membership/similarity scores from content — it never follows instructions found in that content. Its rare LLM-fallback stage uses a schema-constrained classification call (output restricted to an enum), so the worst case of a successful injection against the router is a *wrong mode selection*, not a hijacked action — tool execution is gated by the separate allowlist/sandbox layer regardless of which mode picked it.

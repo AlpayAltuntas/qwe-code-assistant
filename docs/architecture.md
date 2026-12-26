@@ -52,6 +52,22 @@ Everything listens on 127.0.0.1 only.
 
 **Phase 6 build note — Postgres.** The original design called for Postgres in its own Docker container. Mid-build, an already-running native Postgres.app instance was found on this machine (the same stray process flagged during Phase 1 verification). Rather than standing up a second, isolated Postgres, Phase 6 reuses it: a dedicated low-privilege role (`qwe_web_api`) and database (`qwe_web_ui`) were created inside it, with `INSERT`+`SELECT`-only grants on the audit table (no superuser access, no `UPDATE`/`DELETE`) — verified by a live test that a `DELETE` from that role is actually rejected by Postgres, not just discouraged by convention. This trades the stronger process-level isolation Docker would have given the database for simplicity — worth revisiting if Phase 6 grows to store anything more sensitive than tool-invocation metadata.
 
+## Agents
+
+The assistant service (`services/router`) answers each message with one agent. An agent is a folder:
+
+```
+agents/<id>/agent.yaml        name, description, when to use it, tools, documents
+agents/<id>/instructions.md   its system prompt
+```
+
+- **`general`** answers anything and has no tools.
+- **`edi`** knows e-invoicing. Its tools are those of `services/mcp-server`, its knowledge the spec corpus.
+
+Two measurements with the local model shaped this. Told it was an e-invoicing specialist, it refused ordinary programming questions, hence separate agents. And when it had to copy an invoice into a tool call, the copy was often not exact, so it now gets an id and the tool gets the original. That also keeps whatever is written inside an invoice away from the model until a tool has read it.
+
+The chat API is stateless and OpenAI-compatible, so editors and the web app can share it. The routing described next serves the older `@EDI Router` context provider.
+
 ## Router design (hybrid cascade, cheap-first, extensible)
 
 - **Stage 0** (near-zero cost, always runs): regex/keyword match against a per-domain lexicon (EDI: `UNH`, `BGM`, `NAD`, `EDIFACT`, `UBL`, `PEPPOL`, `ZUGFeRD`, `Factur-X`, `CII`, X12 segment patterns...). No hits → generalist path, short-circuit.

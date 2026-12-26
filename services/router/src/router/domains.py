@@ -1,12 +1,13 @@
 """Domain registry for the router cascade.
 
-Adding a second domain later means registering a new DomainConfig here
-— the cascade loop in cascade.py is domain-agnostic and never hardcodes
-"edi". See docs/architecture.md "Router design".
+Used by the /context endpoint behind Continue's "@EDI Router". The chat
+endpoint picks its agent in assistant.py.
 """
 
 import re
 from dataclasses import dataclass, field
+
+from router.agents import AGENTS
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,6 @@ class DomainConfig:
     vector_collection: str = ""
     stage1_similarity_threshold: float = 0.55
     stage2_confidence_threshold: float = 0.65
-    toolset: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # Word-boundary compiled forms of weak_keywords, built once so
@@ -40,59 +40,19 @@ class DomainConfig:
         )
 
 
-EDI_STRONG_PATTERNS = [
-    re.compile(pattern, re.MULTILINE)
-    for pattern in [
-        r"\bUN[HBZT]\+",  # EDIFACT service segments: UNH+, UNB+, UNZ+, UNT+
-        r"\bBGM\+",  # beginning of message
-        r"\b(NAD|LIN|MOA|RFF|DTM|ALC|CUX|PAT|TDT|PAC|PCI|FTX|UNS|CNT)\+",
-        r"\b[A-Z]{2,3}\*[0-9A-Z]",  # X12 segment shape: ST*810*, BIG*, ISA*
-        r"\bUN/EDIFACT\b",
-        r"\bEDIFACT\b",
-        r"\bINVOIC:D:\d{2}[AB]:UN\b",
-        r"<(?:\w+:)?Invoice\b",  # UBL Invoice root element
-        r"\burn:oasis:names:specification:ubl\b",
-        r"\bPEPPOL\b",
-        r"\bZUGFeRD\b",
-        r"\bFactur-X\b",
-        r"CrossIndustryInvoice",
-        r"\bUBL-TR\b",
-        r"\be-?(?:Fatura|Ar[sş]iv)\b",
-    ]
-]
-
-EDI_WEAK_KEYWORDS = [
-    "edi",
-    "invoic",
-    "e-invoice",
-    "einvoice",
-    "ubl",
-    "x12",
-    "edi segment",
-    "interchange",
-    "remittance",
-    "purchase order message",
-]
-
+# Fields come from the agent folders (agents/<id>/agent.yaml).
 DOMAINS: dict[str, DomainConfig] = {
-    "edi": DomainConfig(
-        id="edi",
-        display_name="EDI / e-invoicing",
-        strong_patterns=EDI_STRONG_PATTERNS,
-        weak_keywords=EDI_WEAK_KEYWORDS,
-        vector_collection="edi_specs",
+    agent.id: DomainConfig(
+        id=agent.id,
+        display_name=agent.name,
+        strong_patterns=agent.patterns,
+        weak_keywords=agent.keywords,
+        vector_collection=agent.knowledge,
         stage1_similarity_threshold=0.55,
         stage2_confidence_threshold=0.5,
-        toolset=[
-            "parse_edi",
-            "validate_with_citation",
-            "map_format",
-            "generate_synthetic_invoice",
-            "describe_mapping_source_fields",
-            "apply_mapping_profile",
-            "build_document",
-        ],
     )
+    for agent in AGENTS.values()
+    if agent.knowledge
 }
 
 

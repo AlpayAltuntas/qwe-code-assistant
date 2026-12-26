@@ -144,3 +144,15 @@ def test_slow_parse_times_out():
             run_with_timeout(release.wait, seconds=0.05)
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("fmt", ["edifact", "x12", "ubl", "ubl-tr", "cii", "zugferd"])
+def test_format_is_detected(fmt):
+    content = server.generate_synthetic_invoice(fmt, seed=1)["content"]
+    assert server.validate_with_citation(content)["format"] == fmt
+    assert server.parse_edi("\n" + content)["format"] == fmt
+
+
+def test_undetectable_format_is_an_error():
+    assert "not recognised" in server.validate_with_citation("hello")["error"]
+    assert "not recognised" in server.parse_edi("<html/>")["error"]

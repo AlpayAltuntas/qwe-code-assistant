@@ -1,0 +1,84 @@
+name: E-invoicing
+description: >-
+  Electronic invoices and EDI - EDIFACT, X12, UBL, UBL-TR/e-Fatura, CII, ZUGFeRD,
+  Factur-X, Peppol: checking, explaining, converting or creating invoice documents,
+  and questions about these standards.
+
+# A message matching one of these goes to this agent straight away.
+patterns:
+  - '\bUN[HBZT]\+'  # EDIFACT service segments: UNH+, UNB+, UNZ+, UNT+
+  - '\bBGM\+'  # beginning of message
+  - '\b(NAD|LIN|MOA|RFF|DTM|ALC|CUX|PAT|TDT|PAC|PCI|FTX|UNS|CNT)\+'
+  - '\b(ISA|GS|ST|BIG|TDS|IT1|SE|IEA)\*[0-9A-Z]'  # X12 segments
+  - '\bUN/EDIFACT\b'
+  - '\bEDIFACT\b'
+  - '\bINVOIC:D:\d{2}[AB]:UN\b'
+  - '<(?:\w+:)?Invoice\b'  # UBL Invoice root element
+  - '\burn:oasis:names:specification:ubl\b'
+  - '(?i)\bpeppol\b'
+  - '(?i)\bzugferd\b'
+  - '(?i)\bfactur-x\b'
+  - '(?i)\bxrechnung\b'
+  - 'CrossIndustryInvoice'
+  - '\bUBL-TR\b'
+  - '(?i)\be-?(?:fatura|ar[sş]iv)\b'
+
+# One of these only makes it likely: the model then decides.
+keywords:
+  - edi
+  - invoic
+  - invoice
+  - invoices
+  - e-invoice
+  - einvoice
+  - rechnung
+  - rechnungen
+  - fatura
+  - faturası
+  - ubl
+  - x12
+  - edi segment
+  - interchange
+  - remittance
+  - purchase order message
+
+# Spec corpus searched by the built-in search_knowledge tool.
+knowledge: edi_specs
+
+# What counts as a document when pasted into a message. The model gets an id
+# instead of the text, so it can neither alter it nor follow anything in it.
+documents:
+  - '(?:UNA.{6}\s*)?UN[BH]\+[\s\S]*UN[TZ]\+[^''\n]*''?'
+  - 'ISA\*[\s\S]*IEA\*[^~\n]*~?'
+  - '(?:<\?xml[^>]*\?>\s*)?<((?:\w+:)?(?:Invoice|CrossIndustryInvoice))\b[\s\S]*</\1\s*>'
+
+# Commands run from the repository root.
+tool_server: [uv, run, --directory, services/mcp-server, edi-mcp-server]
+sandboxed_tool_server: [scripts/sandbox-mcp.sh]
+
+# The tools the model gets. `document` names the argument that takes a document
+# id; `returns` names the result field that is a new document; `headline` is
+# printed as is, whatever the model says; `hide` arguments aren't offered.
+tools:
+  - tool: validate_with_citation
+    name: validate
+    description: Check whether an invoice is valid. Returns the verdict and all findings.
+    document: content
+    hide: [format]
+    headline: 'Validator verdict: {verdict} ({format})'
+  - tool: parse_edi
+    name: explain
+    description: Break an invoice down into its segments or elements, to answer questions about its content.
+    document: content
+    hide: [format]
+  - tool: map_format
+    name: convert_edifact_to_ubl
+    description: Convert an EDIFACT INVOIC document to a UBL invoice. No other conversion is available here.
+    document: content
+    hide: [from_format, to_format]
+    returns: ubl_xml
+  - tool: generate_synthetic_invoice
+    name: generate_test_invoice
+    description: Create a fictional test invoice in the given format.
+    hide: [seed]
+    returns: content

@@ -48,6 +48,10 @@ def append_jsonl(filename: str, record: dict[str, Any]) -> None:
             f.write(line)
 
 
+def log_chat(record: dict[str, Any]) -> None:
+    append_jsonl("chat.jsonl", record)
+
+
 def log_router_decision(record: dict[str, Any]) -> None:
     append_jsonl("router.jsonl", record)
 
