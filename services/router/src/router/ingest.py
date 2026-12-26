@@ -1,4 +1,4 @@
-"""Ingestion pipeline: staging -> explicit promotion -> checksum -> chunk -> embed -> Chroma.
+"""Ingestion pipeline: staging -> explicit promotion -> checksum -> chunk -> embed -> index.
 
 Mitigates docs/threat-model.md T1 (RAG corpus poisoning): new docs land
 in an untrusted staging folder first; nothing reaches the trusted
@@ -25,10 +25,11 @@ from pathlib import Path
 
 import httpx
 
+from router import store
 from router.config import CORPUS_DIR, MANIFEST_PATH, STAGING_DIR
 from router.embeddings import embed
 from router.logging_utils import log_ingest_event
-from router.vectorstore import upsert_chunks
+from router.store import Passage
 
 DOMAIN_SUBDIR = "edi"
 COLLECTION_NAME = "edi_specs"
@@ -174,7 +175,7 @@ def cmd_index(_: argparse.Namespace) -> None:
     corpus = _corpus_dir()
     manifest = _load_manifest()
 
-    total_chunks = 0
+    indexed: dict[str, tuple[list[Passage], list[list[float]]]] = {}
     for path in sorted(corpus.glob("*")):
         if not path.is_file():
             continue
@@ -188,30 +189,22 @@ def cmd_index(_: argparse.Namespace) -> None:
             print(f"skip {path.name}: parser produced no chunks", file=sys.stderr)
             continue
 
-        ids, texts, metadatas = [], [], []
-        for i, (section, text) in enumerate(sections):
-            ids.append(f"{entry['sha256'][:16]}:{i}")
-            texts.append(text)
-            metadatas.append(
-                {
-                    "source_doc": path.name,
-                    "sha256": entry["sha256"],
-                    "section": section,
-                }
-            )
+        passages = [Passage(path.name, entry["sha256"], section, text) for section, text in sections]
+        vectors = []
+        for start in range(0, len(passages), EMBED_BATCH_SIZE):
+            vectors += embed([p.text for p in passages[start : start + EMBED_BATCH_SIZE]])
+        indexed[path.name] = (passages, vectors)
+        print(f"embedded {path.name}: {len(passages)} chunks")
 
-        for start in range(0, len(texts), EMBED_BATCH_SIZE):
-            batch_texts = texts[start : start + EMBED_BATCH_SIZE]
-            batch_ids = ids[start : start + EMBED_BATCH_SIZE]
-            batch_meta = metadatas[start : start + EMBED_BATCH_SIZE]
-            vectors = embed(batch_texts)
-            upsert_chunks(COLLECTION_NAME, batch_ids, vectors, batch_texts, batch_meta)
+    # Only now, so that an interrupted run leaves the index as it was.
+    for name in store.documents(COLLECTION_NAME).keys() - indexed.keys():
+        store.replace_document(COLLECTION_NAME, name, [], [])
+    for name, (passages, vectors) in indexed.items():
+        store.replace_document(COLLECTION_NAME, name, passages, vectors)
+        log_ingest_event({"event": "index", "filename": name, "chunks": len(passages)})
 
-        total_chunks += len(texts)
-        log_ingest_event({"event": "index", "filename": path.name, "chunks": len(texts)})
-        print(f"indexed {path.name}: {len(texts)} chunks")
-
-    print(f"done. {total_chunks} chunks indexed into collection {COLLECTION_NAME!r}.")
+    total = sum(len(passages) for passages, _ in indexed.values())
+    print(f"done. {total} chunks indexed into collection {COLLECTION_NAME!r}.")
 
 
 def cmd_status(_: argparse.Namespace) -> None:

@@ -33,7 +33,7 @@ tools used, and how long it took.
 uv sync
 uv run router-ingest fetch          # download public EDIFACT/UBL spec sources into staging/
 uv run router-ingest promote --all  # explicit trusted-corpus promotion (checksums + logs each doc)
-uv run router-ingest index          # chunk, embed (via Ollama), and upsert into the local Chroma store
+uv run router-ingest index          # chunk, embed (via Ollama), and store in data/index.sqlite3
 uv run router-serve                 # starts the API on 127.0.0.1:8787
 ```
 

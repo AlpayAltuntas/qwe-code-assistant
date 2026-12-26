@@ -10,7 +10,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
-.chroma/
 services/router/.venv/
 services/mcp-server/.venv/
 *.sqlite3

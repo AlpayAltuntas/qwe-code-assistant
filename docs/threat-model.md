@@ -47,7 +47,7 @@ This is a security-sensitive system: untrusted content (EDI/invoice payloads, in
 | LLM05 Improper Output Handling | Generated mapping code, validator verdicts, invoice content rendered in the web UI | T3, E2, T4 — no output is trusted enough to auto-write, auto-execute, or render unescaped outside the sandbox/diff-review/CSP-protected paths |
 | LLM06 Excessive Agency | Any tool the model can invoke; the web API's access to tool calls | E1, E3 — static allowlist, typed schemas, no shell tool, least-privilege sandbox, no parallel EDI-logic path in the API layer |
 | LLM07 System Prompt Leakage | Router/system prompts could be extracted via crafted input | Treat system prompts as non-secret by design; tokens/secrets live in service config, never in prompt text |
-| LLM08 Vector and Embedding Weaknesses | Chroma corpus | T1, I1 — corpus/payload separation, checksummed ingestion |
+| LLM08 Vector and Embedding Weaknesses | Search index | T1, I1 — corpus/payload separation, checksummed ingestion |
 | LLM09 Misinformation | Model "recalling" EDI details wrong | Citations mandatory for any spec-grounded claim; deterministic validators are the source of truth, not the model |
 | LLM10 Unbounded Consumption | Oversized payloads/docs, runaway sandboxed processes, bulk uploads via the web UI | D1, D2, sandbox resource limits; the web API's limits (1 MB per request, 120 requests per minute) |
 

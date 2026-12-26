@@ -22,7 +22,7 @@ Everything runs on-device. No code, invoice data, PII, tax IDs, or proprietary m
    │        │         │         │              ▼
    │        │         │         └──► Python MCP server: parse, validate,
    │        │         ▼              map, build, generate (optionally in Docker)
-   │        │      Chroma (embedded,
+   │        │      search index (file,
    ▼        ▼      spec corpus only)
  Ollama :11434
  chat + embedding models
@@ -35,7 +35,7 @@ Everything listens on 127.0.0.1 only.
 - **Ollama** — serves Qwen3-Coder-30B-A3B and a small embedding model, exposes the OpenAI-compatible `/v1` API on loopback only. Single source of inference for both tiers.
 - **Continue.dev (VS Code)** — editor surface for Tier 1 (chat through the assistant service; inline edit, autocomplete and the `@codebase` index directly through Ollama; slash commands).
 - **Assistant service (`services/router`)** — picks an agent per message and answers with its instructions, tools and documents. Tools run in the agent's MCP server, never in this process.
-- **Vector store (Chroma, local/embedded)** — holds only the curated spec corpus (EDIFACT D.01B INVOIC, UBL 2.1, CII). Never holds real invoice payloads.
+- **Search index (`data/index.sqlite3`)** — one local file, searched in memory. Holds only the curated spec corpus (EDIFACT D.01B INVOIC, UBL 2.1, CII). Never holds real invoice payloads.
 - **MCP server (`services/mcp-server`)** — seven typed, allowlisted tools over stdio; no generic exec tool exists. One module per format, registered in `formats.py`; adding a format means a module and one entry there. Launched by the assistant service and by the web API.
 - **Web API (`services/web-api`)** — a second client of the same MCP server, with no EDI logic of its own (docs/threat-model.md E3). The only component with database access. Owns request validation, the per-machine token, Host and CORS checks, rate and size limits, and the audit record of each call. Passes chats through to the assistant service without storing or logging them, so the browser never holds that service's token.
 - **Web UI (`apps/web`)** — talks only to the web API. Built with a strict Content Security Policy.

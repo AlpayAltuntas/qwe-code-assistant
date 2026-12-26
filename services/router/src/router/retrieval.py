@@ -44,11 +44,11 @@ def retrieve(
     hits = search(agent.knowledge, message, embed_one(message), k=k, doc_ids=doc_ids)
     return [
         CitedChunk(
-            doc_id=hit.metadata.get("source_doc", "unknown"),
-            sha256=hit.metadata.get("sha256", ""),
-            section=hit.metadata.get("section", "unknown"),
+            doc_id=hit.passage.document,
+            sha256=hit.passage.sha256,
+            section=hit.passage.section,
             score=hit.score,
-            text=hit.text,
+            text=hit.passage.text,
         )
         for hit in hits
     ]
