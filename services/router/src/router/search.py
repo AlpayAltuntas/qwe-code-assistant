@@ -21,9 +21,10 @@ _RANK_OFFSET = 60  # the usual constant for combining rankings
 _PER_SECTION = 2  # so that one much repeated section doesn't take all places
 
 _WORD = re.compile(r"\w+")
-_PART = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+")
-# NAD, SG2, DueDate: words that can only be meant as a name.
-_NAME = re.compile(r"[A-Z][A-Z0-9]{2,}|\w*[a-z][A-Z]\w*")
+# Where a new part of a word starts: Due|Date, XML|Schema, SG|2
+_BORDER = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])")
+_CODE = re.compile(r"[A-Z][A-Z0-9]{2,}")
+_INNER_CAPITAL = re.compile(r"[a-z][A-Z]")
 
 
 @dataclass
@@ -35,7 +36,12 @@ class Hit:
 
 def _words(text: str) -> list[str]:
     """DueDate counts as duedate, due and date."""
-    return [w.lower() for word in _WORD.findall(text) for w in {word, *_PART.findall(word)}]
+    return [w.lower() for word in _WORD.findall(text) for w in {word, *_BORDER.split(word)}]
+
+
+def _is_name(word: str) -> bool:
+    """NAD, SG2, DueDate: words that can only be meant as a name."""
+    return bool(_CODE.fullmatch(word) or _INNER_CAPITAL.search(word))
 
 
 def _name(section: str) -> str:
@@ -86,7 +92,7 @@ class _Index:
         shared = self._shared_words(query)
         scores = 1 / (_RANK_OFFSET + _ranks(closeness)) + (shared > 0) / (_RANK_OFFSET + _ranks(shared))
         for word in set(_WORD.findall(query)):
-            if _NAME.fullmatch(word) and word in self.sections:
+            if word in self.sections and _is_name(word):
                 scores[self.sections[word]] += 1
         scores -= 0.5 * self.empty
 

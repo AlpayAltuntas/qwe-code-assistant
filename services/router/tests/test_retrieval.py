@@ -1,7 +1,9 @@
+import time
+
 import chromadb
 import pytest
 
-from router import knowledge, retrieval, vectorstore
+from router import knowledge, retrieval, search, vectorstore
 from router.agents import Agent
 from router.parsing import NO_DESCRIPTION
 
@@ -50,6 +52,20 @@ def test_a_section_the_query_names_comes_first():
     assert sections("Was bedeutet NAD?")[0] == "NAD"
     assert sections("DueDate in UBL")[0] == "cbc:DueDate#1"
     assert sections("nad")[0] == "NAD"  # through the shared word
+
+
+def test_words_are_split_into_their_parts():
+    assert sorted(search._words("cbc:DueDate SG2 XMLSchema")) == sorted(
+        ["cbc", "duedate", "due", "date", "sg2", "sg", "2", "xmlschema", "xml", "schema"]
+    )
+
+
+def test_a_very_long_word_is_not_slow():
+    start = time.monotonic()
+    for word in ("A" * 300_000, "a" * 300_000):
+        assert not search._is_name(word + "_")
+        search._words(word)
+    assert time.monotonic() - start < 2
 
 
 def test_shared_words_count():
