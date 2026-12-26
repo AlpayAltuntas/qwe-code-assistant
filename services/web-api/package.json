@@ -29,5 +29,10 @@
     "drizzle-kit": "^0.31.10",
     "tsx": "^4.23.11",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.0"
+    }
   }
 }
