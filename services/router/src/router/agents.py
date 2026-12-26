@@ -2,7 +2,9 @@
 
     agents/<id>/agent.yaml        what it is for, when to use it, its tools
     agents/<id>/instructions.md   the system prompt
+    agents/<id>/knowledge/        documents it can search (optional)
 
+Folders starting with "_" are skipped. agents/README.md is the guide.
 Only `name` and `description` are required. These files decide which commands
 run, so they are trusted like code: never load one from an untrusted source.
 """
@@ -42,6 +44,7 @@ class Agent(BaseModel):
     patterns: list[re.Pattern] = []
     keywords: list[str] = []
     knowledge: str = ""  # vector collection; adds the search_knowledge tool
+    knowledge_files: list[Path] = []  # what is in it, if it comes from the agent's folder
     documents: list[re.Pattern] = []
     tool_server: list[str] = []
     sandboxed_tool_server: list[str] = []
@@ -56,10 +59,13 @@ class Agent(BaseModel):
 
 def load_agents(directory: Path = AGENTS_DIR) -> dict[str, Agent]:
     agents = {}
-    for path in sorted(directory.glob("*/agent.yaml")):
+    for path in sorted(directory.glob("[!_]*/agent.yaml")):
         try:
             settings = yaml.safe_load(path.read_text(encoding="utf-8"))
             instructions = (path.parent / "instructions.md").read_text(encoding="utf-8").strip()
+            files = sorted(p for p in (path.parent / "knowledge").glob("*") if p.suffix in (".md", ".txt"))
+            if files:
+                settings = {"knowledge": f"agent-{path.parent.name}", "knowledge_files": files, **settings}
             agents[path.parent.name] = Agent(id=path.parent.name, instructions=instructions, **settings)
         except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:
             raise ValueError(f"cannot load agent {path.parent.name!r}: {exc}") from exc

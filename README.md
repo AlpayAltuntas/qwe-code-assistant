@@ -11,7 +11,7 @@ Every message goes to one agent, picked automatically and named in the answer:
 - **General**: programming and everything else.
 - **E-invoicing**: checks, explains, converts and creates invoices with real tools, and looks things up in the specs. Verdicts always come from the validator, never from the model.
 
-Agents are folders under [`agents/`](agents). VS Code also has inline edit, autocomplete, `@codebase` and slash commands through Continue.dev. The web app has pages for the e-invoicing tools as well.
+An agent is a folder with instructions, documents and tools. [Adding one](agents/README.md) takes no code unless it needs tools of its own. VS Code also has inline edit, autocomplete, `@codebase` and slash commands through Continue.dev. The web app has pages for the e-invoicing tools as well.
 
 | Format | Validated against |
 |---|---|

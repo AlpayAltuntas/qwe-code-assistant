@@ -28,3 +28,6 @@ services/mcp-server/schemas/
 
 # dev-up.sh
 .logs/
+
+# Private agents (agents/README.md)
+agents/local-*/
