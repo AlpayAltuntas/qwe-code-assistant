@@ -50,6 +50,7 @@ knowledge: edi_specs
 documents:
   - '(?:UNA.{6}\s*)?UN[BH]\+[\s\S]*UN[TZ]\+[^''\n]*''?'
   - 'ISA\*[\s\S]*IEA\*[^~\n]*~?'
+  - 'JVBERi0[A-Za-z0-9+/=]{100,}'  # a PDF in base64
   - '(?:<\?xml[^>]*\?>\s*)?<((?:\w+:)?(?:Invoice|CrossIndustryInvoice))\b[\s\S]*</\1\s*>'
 
 # Commands run from the repository root.

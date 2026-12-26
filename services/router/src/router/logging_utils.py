@@ -1,4 +1,4 @@
-"""Append-only JSONL logging for router decisions and ingestion events.
+"""Append-only JSONL logging for chats, spec searches and ingestion.
 
 Scoped as sufficient for single-user audit/debug purposes, not a defense
 against a privileged local attacker — see docs/threat-model.md R2.
@@ -52,7 +52,7 @@ def log_chat(record: dict[str, Any]) -> None:
     append_jsonl("chat.jsonl", record)
 
 
-def log_router_decision(record: dict[str, Any]) -> None:
+def log_retrieval(record: dict[str, Any]) -> None:
     append_jsonl("router.jsonl", record)
 
 

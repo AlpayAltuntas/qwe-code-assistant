@@ -57,14 +57,14 @@ echo "==> Installing web app dependencies"
 echo "==> Installing Continue.dev config"
 CONTINUE_CONFIG="$HOME/.continue/config.yaml"
 mkdir -p "$HOME/.continue"
-NEW_CONFIG="$(sed -e "s/__ROUTER_TOKEN__/$ROUTER_TOKEN/" -e "s#__PROJECT_ROOT__#$PROJECT_ROOT#" \
-  "$PROJECT_ROOT/apps/vscode-config/config.yaml")"
+NEW_CONFIG="$(sed "s/__ROUTER_TOKEN__/$ROUTER_TOKEN/" "$PROJECT_ROOT/apps/vscode-config/config.yaml")"
 if [ -f "$CONTINUE_CONFIG" ] && [ "$(cat "$CONTINUE_CONFIG")" != "$NEW_CONFIG" ]; then
   BACKUP="$CONTINUE_CONFIG.$(date +%Y%m%d%H%M%S).bak"
   cp -p "$CONTINUE_CONFIG" "$BACKUP"
   echo "    previous config saved as $BACKUP"
 fi
 printf '%s\n' "$NEW_CONFIG" > "$CONTINUE_CONFIG"
+chmod 600 "$CONTINUE_CONFIG" # contains the token
 
 echo "==> Done."
 echo "Next:"
