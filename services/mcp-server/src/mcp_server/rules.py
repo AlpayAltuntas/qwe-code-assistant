@@ -14,6 +14,8 @@ first (see safe_xml.py): Saxon gets the original text.
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import facturx
@@ -30,12 +32,14 @@ _RULE_CODE = re.compile(r"^\s*\[([^\]]+)\]\s*-?\s*")
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
 _FACTURX_LEVELS = {"minimum", "basicwl", "basic", "en16931", "extended"}
 
-# SaxonC objects belong to the thread that created them, and tool calls run on
-# a small thread pool (limits.py), so each thread keeps its own.
+# SaxonC objects belong to the thread that created them, and the process crashes
+# on exit if the main thread uses Saxon after another one did. So Saxon only ever
+# runs on these threads, whoever asks. Each keeps its own compiled rules.
+_SAXON = ThreadPoolExecutor(max_workers=4, thread_name_prefix="saxon")
 _local = threading.local()
 
 
-def _executable(key: str, *, file: Path | None = None, source=None):
+def _executable(key: str, file: Path | None, source: Callable[[], str] | None):
     if not hasattr(_local, "processor"):
         _local.processor = PySaxonProcessor(license=False)
         _local.executables = {}
@@ -49,10 +53,17 @@ def _executable(key: str, *, file: Path | None = None, source=None):
     return _local.executables[key]
 
 
-def _run(executable, xml_text: str) -> etree._Element:
-    node = _local.processor.parse_xml(xml_text=_XML_DECLARATION.sub("", xml_text))
-    report = executable.transform_to_string(xdm_node=node)
-    return etree.fromstring(report.encode("utf-8"))
+def _report(
+    xml_text: str, key: str, *, file: Path | None = None, source: Callable[[], str] | None = None
+) -> etree._Element:
+    """Runs the rule set `key`, compiled from a file or from the text `source` returns."""
+
+    def transform() -> str:
+        executable = _executable(key, file, source)
+        node = _local.processor.parse_xml(xml_text=_XML_DECLARATION.sub("", xml_text))
+        return executable.transform_to_string(xdm_node=node)
+
+    return etree.fromstring(_SAXON.submit(transform).result().encode("utf-8"))
 
 
 def _merge(findings: list[Finding]) -> list[Finding]:
@@ -80,15 +91,14 @@ def _svrl_findings(report: etree._Element) -> list[Finding]:
 
 
 def check_en16931_ubl(xml_text: str) -> list[Finding]:
-    executable = _executable("ubl", file=_BUNDLED / "ubl-2.1" / "EN16931-UBL-validation.xslt")
-    return _svrl_findings(_run(executable, xml_text))
+    return _svrl_findings(_report(xml_text, "ubl", file=_BUNDLED / "ubl-2.1" / "EN16931-UBL-validation.xslt"))
 
 
 def check_facturx(xml_text: str, level: str) -> list[Finding]:
     if level not in _FACTURX_LEVELS:
         return [Finding("warning", "rules-not-checked", f"no business rules available for profile {level!r}")]
     [sheet] = (_BUNDLED / f"facturx-{level}").glob("*.xsl*")  # .xsl or .xslt, depending on the profile
-    return _svrl_findings(_run(_executable(f"cii-{level}", file=sheet), xml_text))
+    return _svrl_findings(_report(xml_text, f"cii-{level}", file=sheet))
 
 
 def check_ubl_tr(xml_text: str, profile_id: str) -> list[Finding]:
@@ -98,8 +108,9 @@ def check_ubl_tr(xml_text: str, profile_id: str) -> list[Finding]:
         ]
     # e-Arşiv invoices use a different list of allowed profiles.
     kind = "earchive" if profile_id == "EARSIVFATURA" else "efatura"
-    executable = _executable(
-        f"ubl-tr-{kind}", source=lambda: compile_schematron(UBL_TR_SCHEMATRON, {"type": f"'{kind}'"})
+    report = _report(
+        xml_text,
+        f"ubl-tr-{kind}",
+        source=lambda: compile_schematron(UBL_TR_SCHEMATRON, {"type": f"'{kind}'"}),
     )
-    report = _run(executable, xml_text)
     return _merge([Finding("error", f.get("code"), f.get("message")) for f in report.iter("finding")])

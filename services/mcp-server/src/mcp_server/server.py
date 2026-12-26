@@ -70,7 +70,10 @@ def _as_content(text: str, format: EdiFormat) -> dict:
 
 def _document_response(text: str, notes: list[str], format: EdiFormat) -> dict:
     """What apply_mapping_profile and build_document return for a built document."""
-    findings = FORMATS[_text_format(format)].validate(text)
+    try:
+        findings = run_with_timeout(lambda: FORMATS[_text_format(format)].validate(text))
+    except ParseTimeout as exc:
+        return {"error": str(exc)}
     return {"format": format, "notes": notes, "validation": _as_dicts(findings), **_as_content(text, format)}
 
 
