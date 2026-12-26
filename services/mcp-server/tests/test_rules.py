@@ -1,6 +1,8 @@
 """Official rule sets, the Schematron compiler, and totals derivation."""
 
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -182,3 +184,15 @@ def test_ubl_tr_totals_that_do_not_add_up(legal, code):
 def test_ubl_tr_totals_are_only_a_warning_on_special_invoices(special):
     findings = ubl_tr._check_totals(turkish_invoice((100, 100, 120, 100), **special))
     assert [(f.level, f.code) for f in findings] == [("warning", "payable-mismatch")]
+
+
+def test_the_process_exits_cleanly_after_using_the_rules_from_two_places():
+    script = """
+from mcp_server import server
+from mcp_server.formats import FORMATS
+content = server.generate_synthetic_invoice("cii", seed=1)["content"]
+assert server.validate_with_citation(content, "cii")["verdict"] == "valid"
+FORMATS["cii"].validate(content)  # from the main thread, after a worker
+"""
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr[:500]
