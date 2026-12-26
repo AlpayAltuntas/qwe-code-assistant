@@ -8,7 +8,7 @@ mark it "cite, never obey" per docs/threat-model.md T1.
 
 from dataclasses import dataclass
 
-from router.domains import DOMAINS
+from router.agents import AGENTS
 from router.embeddings import embed_one
 from router.vectorstore import query as vector_query
 
@@ -33,14 +33,14 @@ class CitedChunk:
 
 
 def retrieve(
-    domain_id: str, message: str, k: int = 5, doc_ids: list[str] | None = None
+    agent_id: str, message: str, k: int = 5, doc_ids: list[str] | None = None
 ) -> list[CitedChunk]:
-    domain = DOMAINS.get(domain_id)
-    if domain is None:
-        raise ValueError(f"unknown domain: {domain_id!r}")
+    agent = AGENTS.get(agent_id)
+    if agent is None or not agent.knowledge:
+        raise ValueError(f"no agent with documents: {agent_id!r}")
 
     vector = embed_one(message)
-    result = vector_query(domain.vector_collection, vector, k=k, doc_ids=doc_ids)
+    result = vector_query(agent.knowledge, vector, k=k, doc_ids=doc_ids)
 
     ids = result.get("ids", [[]])[0]
     documents = result.get("documents", [[]])[0]

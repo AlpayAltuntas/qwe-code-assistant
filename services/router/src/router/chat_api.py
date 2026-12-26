@@ -22,19 +22,25 @@ from router.logging_utils import log_chat
 
 AUTO = "assistant"
 MAX_CONVERSATION_CHARS = 5_000_000
+# Editors ask for things like a chat title this way. That is no job for a specialist.
+SHORT_ANSWER_TOKENS = 64
 
 api = APIRouter(prefix="/v1")
 
 
 class ChatMessage(BaseModel):
-    role: Literal["system", "user", "assistant"]
+    role: Literal["system", "developer", "user", "assistant", "tool"]
     content: str | list[dict[str, Any]] | None = None
+    tool_calls: list[dict[str, Any]] | None = None
+    tool_call_id: str | None = None
 
 
 class ChatRequest(BaseModel):
     model: str = AUTO
     messages: list[ChatMessage] = Field(min_length=1)
     stream: bool = False
+    tools: list[dict[str, Any]] | None = None
+    max_tokens: int | None = None
 
 
 def _file(part: dict) -> File:
@@ -47,9 +53,29 @@ def _file(part: dict) -> File:
     return File(name, data)
 
 
+def _messages(messages: list[ChatMessage]) -> list[Message]:
+    names: dict[str, str] = {}  # of the called tools, by call id
+    converted = []
+    for message in messages:
+        new = _message(message)
+        for call in message.tool_calls or []:
+            function = call.get("function") or {}
+            names[str(call.get("id"))] = name = str(function.get("name"))
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except ValueError:
+                arguments = {}
+            new.calls.append({"name": name, "arguments": arguments if isinstance(arguments, dict) else {}})
+        if message.role == "tool":
+            new.tool_name = names.get(str(message.tool_call_id), "tool")
+        converted.append(new)
+    return converted
+
+
 def _message(message: ChatMessage) -> Message:
+    role = "system" if message.role == "developer" else message.role
     if message.content is None or isinstance(message.content, str):
-        return Message(message.role, message.content or "")
+        return Message(role, message.content or "")
     texts, files = [], []
     for part in message.content:
         if part.get("type") == "text":
@@ -58,13 +84,25 @@ def _message(message: ChatMessage) -> Message:
             files.append(_file(part))
         else:
             texts.append(f"[attachment of type {part.get('type')!r}, which can't be read here]")
-    return Message(message.role, "\n".join(texts), files)
+    return Message(role, "\n".join(texts), files)
 
 
 def _text(event: Event) -> str:
     if event.agent and event.agent != DEFAULT_AGENT:
         return f"{MARK} {AGENTS[event.agent].name}\n\n"
     return event.text
+
+
+def _tool_calls(event: Event) -> list[dict]:
+    return [
+        {
+            "index": index,
+            "id": f"call_{uuid.uuid4().hex[:12]}",
+            "type": "function",
+            "function": {"name": call["name"], "arguments": json.dumps(call["arguments"], ensure_ascii=False)},
+        }
+        for index, call in enumerate(event.calls or [])
+    ]
 
 
 def _details(event: Event) -> dict | None:
@@ -83,10 +121,12 @@ async def _logged(request: ChatRequest, messages: list[Message], wanted: str | N
     """What happened, never what was said (docs/threat-model.md I3)."""
     started, agent, tools, outcome = time.monotonic(), None, [], "cancelled"
     try:
-        async for event in answer(messages, wanted):
+        client_tools = [t for t in request.tools or [] if (t.get("function") or {}).get("name")]
+        async for event in answer(messages, wanted, client_tools):
             agent = event.agent or agent
             if event.tool:
                 tools.append(event.tool)
+            tools += [call["name"] for call in event.calls or []]
             yield event
         outcome = "ok"
     except ModelError:
@@ -122,7 +162,9 @@ async def chat_completions(request: ChatRequest) -> StreamingResponse | dict:
         wanted = request.model.removeprefix(f"{AUTO}-")
         if wanted not in AGENTS or not request.model.startswith(f"{AUTO}-"):
             raise HTTPException(status_code=404, detail=f"no such model: {request.model!r}")
-    messages = [_message(m) for m in request.messages]
+    elif request.max_tokens is not None and request.max_tokens <= SHORT_ANSWER_TOKENS:
+        wanted = DEFAULT_AGENT
+    messages = _messages(request.messages)
     if sum(len(m.text) + sum(len(f.content) for f in m.files) for m in messages) > MAX_CONVERSATION_CHARS:
         raise HTTPException(status_code=413, detail="the conversation is too large")
 
@@ -131,18 +173,25 @@ async def chat_completions(request: ChatRequest) -> StreamingResponse | dict:
 
     if not request.stream:
         try:
-            text = "".join([_text(event) async for event in events])
+            collected = [event async for event in events]
         except ModelError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        message = {"role": "assistant", "content": text}
+        message: dict[str, Any] = {"role": "assistant", "content": "".join(map(_text, collected))}
+        calls = [call for event in collected for call in _tool_calls(event)]
+        if calls:
+            message["tool_calls"] = calls
         return {
             **head,
             "object": "chat.completion",
-            "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if calls else "stop"}],
         }
 
-    def chunk(text: str = "", finish: str | None = None, details: dict | None = None) -> str:
-        delta = {"content": text} if text else {}
+    def chunk(
+        text: str = "", finish: str | None = None, details: dict | None = None, calls: list[dict] | None = None
+    ) -> str:
+        delta: dict[str, Any] = {"content": text} if text else {}
+        if calls:
+            delta["tool_calls"] = calls
         body = {
             **head,
             "object": "chat.completion.chunk",
@@ -153,12 +202,15 @@ async def chat_completions(request: ChatRequest) -> StreamingResponse | dict:
         return f"data: {json.dumps(body, ensure_ascii=False)}\n\n"
 
     async def stream() -> AsyncIterator[str]:
+        finish = "stop"
         try:
             async for event in events:
-                yield chunk(_text(event), details=_details(event))
+                if event.calls:
+                    finish = "tool_calls"
+                yield chunk(_text(event), details=_details(event), calls=_tool_calls(event))
         except ModelError as exc:
             yield chunk(f"\n\n{MARK} {exc}", details={"error": str(exc)})
-        yield chunk(finish="stop")
+        yield chunk(finish=finish)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})

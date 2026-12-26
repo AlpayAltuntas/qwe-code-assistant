@@ -19,6 +19,7 @@ from router.agents import AGENTS, DEFAULT_AGENT, Agent, Tool
 from router.config import CHAT_MODEL, CONTEXT_TOKENS, OLLAMA_BASE_URL
 from router.documents import Document, Documents
 from router.retrieval import retrieve
+from router.tool_text import TextCalls
 
 MAX_TOOL_ROUNDS = 5
 MAX_RESULT_CHARS = 12_000  # of a tool result, as given to the model
@@ -28,6 +29,12 @@ HISTORY_FOR_CHOICE = 3  # user messages that decide which agent continues
 # Starts every line the service itself adds to an answer. The model can't write
 # it (answer() removes it), so a verdict carrying it really came from the validator.
 MARK = "▸"
+
+FILES_BECOME_DOCUMENTS = """
+
+A file you read becomes a document with an id, for the other tools to use.
+To save a document as a file, pass only its id, such as [doc2], as the content of the
+new file. The complete text is filled in for you. Never write it out yourself."""
 
 SEARCH_KNOWLEDGE = {
     "type": "function",
@@ -55,6 +62,8 @@ class Message:
     role: str
     text: str
     files: list[File] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)  # made by the assistant to the client's tools
+    tool_name: str | None = None  # of a "tool" message, the client's answer to such a call
 
 
 @dataclass
@@ -67,6 +76,7 @@ class Event:
     tool: str | None = None
     result: dict | None = None
     document: Document | None = None
+    calls: list[dict] | None = None  # for the client to carry out; ends the answer
 
 
 class ModelError(RuntimeError):
@@ -79,6 +89,27 @@ def _model_request(messages: list[dict], **extra: Any) -> dict:
 
 
 # --- Which agent ---
+
+
+CODE_BLOCK = re.compile(r"```[\s\S]*?(?:```|\Z)")
+
+
+def _words(message: Message) -> str:
+    """What the user wrote, without attached code: a file that mentions a
+    standard doesn't make the question one about that standard."""
+    return "\n".join([CODE_BLOCK.sub("[code]", message.text), *(f.name for f in message.files)])
+
+
+def _everything(message: Message) -> str:
+    return "\n".join([message.text, *(f.content for f in message.files)])
+
+
+def _is_certain(agent: Agent, message: Message) -> bool:
+    return agent.is_certain(_words(message)) or any(d.search(_everything(message)) for d in agent.documents)
+
+
+def _is_possible(agent: Agent, message: Message) -> bool:
+    return agent.is_possible(_words(message)) or agent.is_certain(_everything(message))
 
 
 async def _ask_which_agent(messages: list[str]) -> str:
@@ -130,17 +161,39 @@ async def choose_agent(messages: list[Message], wanted: str | None = None) -> Ag
     if command and command[1] in AGENTS:
         return AGENTS[command[1]]
 
-    texts = [m.text + "".join(f"\n{f.name}\n{'' if f.base64 else f.content}" for f in m.files) for m in recent]
+    *earlier, last = recent
     for agent in AGENTS.values():
-        if agent.is_certain(texts[-1]):
+        if _is_certain(agent, last):
             return agent
     # Ask only if there is something to decide: most messages have no hint at all.
-    if any(a.is_possible(texts[-1]) or any(map(a.is_certain, texts[:-1])) for a in AGENTS.values()):
-        return AGENTS[await _ask_which_agent([m.text for m in recent])]
+    if any(_is_possible(a, last) or any(_is_certain(a, m) for m in earlier) for a in AGENTS.values()):
+        return AGENTS[await _ask_which_agent([_words(m) for m in recent])]
     return AGENTS[DEFAULT_AGENT]
 
 
 # --- What the model gets to see ---
+
+
+def _with_ids(arguments: dict, agent: Agent, documents: Documents) -> dict:
+    return {k: documents.replace_in(v, agent.documents) if isinstance(v, str) else v for k, v in arguments.items()}
+
+
+def _with_content(arguments: dict, documents: Documents) -> dict:
+    """The opposite, for a tool of the client: an argument that is nothing but
+    a document's id becomes that document. Raises LookupError if it can't:
+    the client would otherwise write the bare id into a file."""
+
+    def fill(value: Any) -> Any:
+        if not isinstance(value, str) or not re.fullmatch(r"\s*\[?doc\d+(:[^\]\n]*)?\]?\s*", value):
+            return value
+        document = documents.get(value)
+        if document is None:
+            raise LookupError(f"nothing was done: {value.strip()} doesn't exist yet. Create it with a tool first.")
+        if document.base64:
+            raise LookupError("nothing was done: PDFs can't be saved like this, only downloaded in the web app.")
+        return document.content
+
+    return {k: fill(v) for k, v in arguments.items()}
 
 
 def _history(agent: Agent, messages: list[Message], documents: Documents) -> list[dict]:
@@ -159,10 +212,20 @@ def _history(agent: Agent, messages: list[Message], documents: Documents) -> lis
                 text += f"\n[{file.name}: attached, but this agent can't open this kind of file]"
             else:
                 text += f"\n\n{file.name}:\n```\n{file.content}\n```"
-        history.append({"role": message.role, "content": text})
+        entry: dict[str, Any] = {"role": message.role, "content": text}
+        if message.calls:
+            entry["tool_calls"] = [
+                {"function": {**call, "arguments": _with_ids(call["arguments"], agent, documents)}}
+                for call in message.calls
+            ]
+        if message.tool_name:
+            entry["tool_name"] = message.tool_name
+        history.append(entry)
+    system = "\n\n".join([agent.instructions, *(m["content"] for m in history if m["role"] == "system")])
+    history = [m for m in history if m["role"] != "system"]
 
     known = documents.ids()
-    if known and history[-1]["role"] == "user" and "[doc" not in history[-1]["content"]:
+    if known and history and history[-1]["role"] == "user" and "[doc" not in history[-1]["content"]:
         # "Is it valid?" - without this the model may ask for the id.
         history[-1]["content"] += (
             f"\n\n(Documents in this conversation: {', '.join(known)}. "
@@ -174,9 +237,9 @@ def _history(agent: Agent, messages: list[Message], documents: Documents) -> lis
     for index in range(len(history) - 1, -1, -1):
         size += len(history[index]["content"])
         if size > MAX_HISTORY_CHARS and index < len(history) - 1:
-            history = [m for m in history[: index + 1] if m["role"] == "system"] + history[index + 1 :]
+            history = history[index + 1 :]
             break
-    return [{"role": "system", "content": agent.instructions}, *history]
+    return [{"role": "system", "content": system}, *history]
 
 
 def _tool_definition(tool: Tool, schema: dict) -> dict:
@@ -234,14 +297,22 @@ async def _search_knowledge(agent: Agent, arguments: dict) -> tuple[dict, Event]
     )
 
 
-async def _use_tool(agent: Agent, tool: Tool, arguments: dict, documents: Documents) -> tuple[dict, Event]:
+async def _use_tool(
+    agent: Agent, tool: Tool, arguments: dict, documents: Documents, file_readers: str
+) -> tuple[dict, Event]:
     """Returns what the model gets to see, and what the user does."""
     arguments = {k: v for k, v in arguments.items() if k not in tool.hide}
     if tool.document:
         document = documents.get(arguments.get(tool.document))
         if document is None:
-            known = ", ".join(documents.ids()) or "none, ask the user for it"
-            return {"error": f"no such document. Available: {known}"}, Event(tool=tool.name)
+            known = ", ".join(documents.ids())
+            if known:
+                hint = f"Available: {known}"
+            elif file_readers:
+                hint = f"None is loaded yet. If the user named a file, call {file_readers} with its path now."
+            else:
+                hint = "There is none yet. Ask the user for it."
+            return {"error": f"no such document. {hint}"}, Event(tool=tool.name)
         arguments[tool.document] = document.content
     try:
         result = await tool_server.server_for(agent).call(tool.tool, arguments)
@@ -262,11 +333,17 @@ async def _use_tool(agent: Agent, tool: Tool, arguments: dict, documents: Docume
         )
         shown = {k: v for k, v in result.items() if isinstance(v, str) and len(v) > 500}
         result = {k: v for k, v in result.items() if k not in shown and k != tool.returns}
-        result["document"] = f"{event.document.id} (already shown to the user)"
+        name = event.document.id
+        saving = f"; to save it, pass [{name}] as the file's content" if file_readers else ""
+        result["document"] = f"{name} (already shown to the user{saving})"
     return result, event
 
 
-async def answer(messages: list[Message], wanted: str | None = None) -> AsyncIterator[Event]:
+async def answer(
+    messages: list[Message], wanted: str | None = None, client_tools: list[dict] | None = None
+) -> AsyncIterator[Event]:
+    """`client_tools` belong to the client, such as an editor's tools to read and
+    change files. The model may call them, but the client carries them out."""
     agent = await choose_agent(messages, wanted)
     yield Event(agent=agent.id)
 
@@ -281,28 +358,68 @@ async def answer(messages: list[Message], wanted: str | None = None) -> AsyncIte
             yield Event(text=f"{MARK} The tools of this agent aren't available: {exc}\n\n")
         else:
             offered += [_tool_definition(t, schemas[t.tool]) for t in agent.tools]
+    need_document = {t.name for t in agent.tools if t.document}
+    ours = {t["function"]["name"] for t in offered}
+    theirs = [t for t in client_tools or [] if t["function"]["name"] not in ours]
+    their_names = {t["function"]["name"] for t in theirs}
+    file_readers = " or ".join(sorted(n for n in their_names if "read" in n and "file" in n))
+    offered += theirs
+    if theirs and agent.documents:
+        history[0]["content"] += FILES_BECOME_DOCUMENTS
+        if file_readers and not documents.ids() and history[-1]["role"] == "user":
+            history[-1]["content"] += (
+                "\n\n(No document is loaded. If the message is about an existing file, "
+                f"start by calling {file_readers}. Don't ask for permission.)"
+            )
 
     for round_number in range(MAX_TOOL_ROUNDS + 1):
         # In the last round it has to answer with what it has.
         available = offered if round_number < MAX_TOOL_ROUNDS else []
+        if not documents.ids():
+            available = [t for t in available if t["function"]["name"] not in need_document]
         text, calls = "", []
-        async for part in _stream_model(_model_request(history, stream=True, tools=available)):
+        text_calls = TextCalls(available)
+        # Randomness makes tool calls unreliable: skipped, or announced and not made.
+        options = {"temperature": 0} if agent.tools else {}
+        async for part in _stream_model(_model_request(history, stream=True, tools=available, options=options)):
             calls += part.get("tool_calls") or []
-            if content := (part.get("content") or "").replace(MARK, ""):
+            if content := text_calls.feed((part.get("content") or "").replace(MARK, "")):
                 text += content
                 yield Event(text=content)
+        rest, written = text_calls.finish()
+        calls = written + calls
+        if rest:
+            text += rest
+            yield Event(text=rest)
         if not calls:
             return
+        problem = ""
+        if all(c["function"]["name"] in their_names for c in calls):
+            try:
+                for_client = [
+                    {"name": f["name"], "arguments": _with_content(f.get("arguments") or {}, documents)}
+                    for f in (c["function"] for c in calls)
+                ]
+            except LookupError as exc:
+                problem = str(exc)
+            else:
+                yield Event(calls=for_client)
+                return
+        else:
+            # Ours first. The model can ask for the client's again once it has the results.
+            calls = [c for c in calls if c["function"]["name"] not in their_names]
         if text:
             yield Event(text="\n\n")
         history.append({"role": "assistant", "content": text, "tool_calls": calls})
         for call in calls:
             name = call["function"]["name"]
             arguments = call["function"].get("arguments") or {}
-            if name == "search_knowledge" and agent.knowledge:
+            if problem:
+                result, event = {"error": problem}, Event()
+            elif name == "search_knowledge" and agent.knowledge:
                 result, event = await _search_knowledge(agent, arguments)
             elif name in tools:
-                result, event = await _use_tool(agent, tools[name], arguments, documents)
+                result, event = await _use_tool(agent, tools[name], arguments, documents, file_readers)
             else:
                 result, event = {"error": f"there is no tool named {name}"}, Event()
             yield event

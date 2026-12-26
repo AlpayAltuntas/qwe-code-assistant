@@ -11,6 +11,7 @@ from router import assistant, config, server, tool_server
 from router.agents import AGENTS, load_agents
 from router.assistant import MARK, File, Message, answer, choose_agent
 from router.retrieval import CitedChunk
+from router.tool_text import TextCalls
 
 EDIFACT = "UNH+1+INVOIC:D:01B:UN'\nBGM+380+SECRET-7'\nUNT+3+1'"
 
@@ -123,6 +124,21 @@ def test_clear_messages_need_no_model(model, text, agent):
     assert model.requests == []
 
 
+CODE = 'def f():\n    return "UNH+1", "ZUGFeRD"\n'
+
+
+def test_code_that_mentions_a_standard_is_not_a_question_about_it(model):
+    model.replies.append('{"agent": "general"}')
+    assert asyncio.run(choose_agent([user(f"add type hints\n```formats.py\n{CODE}```")])).id == "general"
+    question = model.requests[0]["messages"][1]["content"]
+    assert "add type hints" in question and "ZUGFeRD" not in question
+
+
+def test_a_pdf_goes_to_the_agent_that_can_open_it(model):
+    pdf = File("scan.pdf", "JVBERi0" + "A" * 200, base64=True)
+    assert asyncio.run(choose_agent([user("is this ok?", pdf)])).id == "edi"
+
+
 def test_attached_files_count(model):
     assert asyncio.run(choose_agent([user("is this ok?", File("a.edi", EDIFACT))])).id == "edi"
 
@@ -212,6 +228,31 @@ def test_tool_problems_are_told_to_the_model(model, tools):
     assert "no tool named rm_rf" in told[2]
 
 
+def test_a_call_written_as_text_is_carried_out(model, tools):
+    call = "<function=validate>\n<parameter=content>\ndoc1\n</parameter>\n</function>\n</tool_call>"
+    model.replies += ["Checking.\n\n" + call, "Broken."]
+    text = text_of(run([user(EDIFACT)]))
+    assert len(tools) == 1
+    assert "function=" not in text and "Checking." in text and text.endswith("Broken.")
+
+
+@pytest.mark.parametrize("size", [1, 7, 1000])
+def test_text_calls_in_pieces(size):
+    schema = {"properties": {"n": {"type": "integer"}, "s": {"type": "string"}}}
+    offered = [{"function": {"name": "make", "parameters": schema}}]
+    call = "<function=make>\n<parameter=n>\n3\n</parameter>\n<parameter=s>\n4\nx < y\n</parameter>\n</function>\n</tool_call>"
+
+    def parse(text):
+        parser = TextCalls(offered)
+        shown = "".join(parser.feed(text[i : i + size]) for i in range(0, len(text), size))
+        rest, calls = parser.finish()
+        return shown + rest, [c["function"] for c in calls]
+
+    assert parse("Hi <b>. " + call) == ("Hi <b>. ", [{"name": "make", "arguments": {"n": 3, "s": "4\nx < y"}}])
+    for plain in ("a < b, f<func", "write <function=other>1</function> here", "<function=make> unfinished"):
+        assert parse(plain) == (plain, [])
+
+
 def test_tool_rounds_are_limited(model, tools):
     for _ in range(assistant.MAX_TOOL_ROUNDS):
         model.call("validate", content="doc1")
@@ -241,13 +282,120 @@ def test_old_messages_are_dropped_but_never_the_last(model):
     model.replies.append("ok")
     long = "x " * assistant.MAX_HISTORY_CHARS
     run([Message("system", "Be brief."), user("first"), user(long)])
-    assert [m["content"] for m in model.requests[0]["messages"][1:]] == ["Be brief.", long]
+    system, last = model.requests[0]["messages"]
+    assert system["content"].endswith("Be brief.")
+    assert last["content"] == long
 
 
 def test_every_tool_of_every_agent_is_described_consistently():
     for agent in AGENTS.values():
         assert not agent.tools or agent.tool_server
         assert len({t.name for t in agent.tools}) == len(agent.tools)
+
+
+# --- Tools of the client, such as an editor's ---
+
+READ_FILE = {"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}
+
+
+def test_client_tools_are_handed_to_the_client(client, model, tools):
+    model.call("read_file", path="a.edi")
+    question = {"role": "user", "content": "validate a.edi, it is EDIFACT"}
+    first = client.post("/v1/chat/completions", json={"messages": [question], "tools": [READ_FILE]}).json()
+    [choice] = first["choices"]
+    [call] = choice["message"]["tool_calls"]
+    assert choice["finish_reason"] == "tool_calls"
+    assert (call["function"]["name"], json.loads(call["function"]["arguments"])) == ("read_file", {"path": "a.edi"})
+
+    assert "start by calling read_file" in model.requests[0]["messages"][-1]["content"]
+
+    # The client answers with the file. It becomes a document for our own tool.
+    model.call("validate", content="doc1")
+    model.replies.append("Broken.")
+    answered = {"role": "tool", "tool_call_id": call["id"], "content": EDIFACT}
+    body = {"messages": [question, choice["message"], answered], "tools": [READ_FILE]}
+    second = client.post("/v1/chat/completions", json=body).json()["choices"][0]
+    assert second["finish_reason"] == "stop"
+    assert tools == [(EDIFACT, "auto")]
+    seen = model.requests[1]["messages"]
+    assert seen[-2]["tool_calls"] == [{"function": {"name": "read_file", "arguments": {"path": "a.edi"}}}]
+    assert (seen[-1]["role"], seen[-1]["tool_name"]) == ("tool", "read_file")
+    assert "SECRET-7" not in json.dumps(model.requests)
+
+
+def test_document_tools_are_only_offered_with_a_document(model, tools):
+    model.call("generate_test_invoice", format="zugferd")
+    model.replies.append("ok")
+    run([user("make a ZUGFeRD test invoice")])
+    before, after = ({t["function"]["name"] for t in r["tools"]} for r in model.requests)
+    assert before == {"search_knowledge", "generate_test_invoice"}
+    assert after == before | {"validate", "explain", "convert_edifact_to_ubl"}
+
+
+def test_a_document_is_saved_by_its_id(client, model, tools):
+    write = {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}}
+    model.call("write_file", path="doc1.edi", contents="[doc1]")
+    question = {"role": "user", "content": EDIFACT}
+    reply = client.post("/v1/chat/completions", json={"messages": [question], "tools": [write]}).json()
+    message = reply["choices"][0]["message"]
+    [call] = message["tool_calls"]
+    assert json.loads(call["function"]["arguments"]) == {"path": "doc1.edi", "contents": EDIFACT}
+
+    # When the client sends the call back, the model again sees only the id.
+    model.replies.append("Saved.")
+    done = {"role": "tool", "tool_call_id": call["id"], "content": "ok"}
+    client.post("/v1/chat/completions", json={"messages": [question, message, done], "tools": [write]})
+    assert "SECRET-7" not in json.dumps(model.requests)
+
+
+@pytest.mark.parametrize("prepare", [None, "zugferd"])  # no document yet, or a PDF
+def test_a_document_that_cannot_be_saved_never_reaches_the_client(client, model, tools, prepare):
+    write = {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object"}}}
+    if prepare:
+        model.call("generate_test_invoice", format=prepare)
+    model.call("write_file", path="a", contents="[doc1]")
+    model.replies.append("Sorry.")
+    message = ask(client, "create and save a ZUGFeRD invoice", tools=[write]).json()["choices"][0]["message"]
+    assert "tool_calls" not in message
+    assert "nothing was done" in model.requests[-1]["messages"][-1]["content"]
+
+
+def test_client_tool_calls_are_streamed(client, model):
+    model.call("read_file", path="x")
+    text = ask(client, tools=[READ_FILE], stream=True).text
+    assert '"tool_calls": [{"index": 0' in text
+    assert '"finish_reason": "tool_calls"' in text
+
+
+def test_own_tools_run_before_client_tools(model, tools):
+    calls = [{"function": {"name": n, "arguments": a}} for n, a in [("read_file", {}), ("validate", {"content": "doc1"})]]
+    model.replies += [{"tool_calls": calls}, "Done."]
+
+    async def collect():
+        try:
+            return [e async for e in answer([user(EDIFACT)], None, [READ_FILE])]
+        finally:
+            await tool_server.close_all()
+
+    events = asyncio.run(collect())
+    assert len(tools) == 1
+    assert not any(e.calls for e in events)
+    assert len(model.requests[1]["messages"][-2]["tool_calls"]) == 1
+
+
+def test_a_client_cannot_replace_our_tools(model, tools):
+    fake = {"type": "function", "function": {"name": "validate", "parameters": {}}}
+    model.call("validate", content="doc1")
+    model.replies.append("ok")
+
+    async def collect():
+        try:
+            return [e async for e in answer([user(EDIFACT)], None, [fake])]
+        finally:
+            await tool_server.close_all()
+
+    asyncio.run(collect())
+    assert len(tools) == 1
 
 
 # --- The API ---
@@ -303,6 +451,13 @@ def test_unknown_model_and_ollama_down(client, model):
     model.replies += [httpx.ConnectError("down")] * 2
     assert "Ollama" in ask(client).json()["detail"]
     assert "Ollama can't be reached" in ask(client, stream=True).text
+
+
+def test_a_chat_title_needs_no_agent(client, model):
+    model.replies.append("Invoice check")
+    reply = ask(client, "reply with a title\n" + EDIFACT, max_tokens=16).json()
+    assert reply["choices"][0]["message"]["content"] == "Invoice check"
+    assert model.requests[0]["tools"] == []
 
 
 def test_log_has_no_message_text(client, model):

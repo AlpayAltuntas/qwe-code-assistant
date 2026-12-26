@@ -1,12 +1,17 @@
 # qwe-code-assistant
 
-A local, private, offline coding assistant — a generalist pair-programmer for any language, with a separable EDI/e-invoicing specialist layer that engages only when relevant. Everything runs on-device via [Ollama](https://ollama.com); no code, invoice data, or PII leaves the machine.
+A local, private, offline AI assistant for anything, with specialist agents that take over in their field. The first one is for e-invoicing. The same assistant answers in VS Code and in the web app. Everything runs on-device via [Ollama](https://ollama.com); no code, invoice data, or PII leaves the machine.
 
 See [`docs/architecture.md`](docs/architecture.md) for the component design and [`docs/threat-model.md`](docs/threat-model.md) for the STRIDE / OWASP-LLM-Top-10 analysis.
 
 ## Status
 
-All six roadmap phases are built. The generalist assistant (chat, edit, autocomplete, `@codebase`, slash commands) runs on Continue.dev + Ollama. The specialist layer adds cited spec lookups (`@EDI Router`), an MCP toolset that parses, validates, maps and generates six invoice formats, and a web app for the same things outside the editor.
+Every message goes to one agent, picked automatically and named in the answer:
+
+- **General**: programming and everything else.
+- **E-invoicing**: checks, explains, converts and creates invoices with real tools, and looks things up in the specs. Verdicts always come from the validator, never from the model.
+
+Agents are folders under [`agents/`](agents). VS Code also has inline edit, autocomplete, `@codebase` and slash commands through Continue.dev. The web app has pages for the e-invoicing tools as well.
 
 | Format | Validated against |
 |---|---|
@@ -17,7 +22,7 @@ All six roadmap phases are built. The generalist assistant (chat, edit, autocomp
 | CII | schema + Factur-X / EN 16931 rules |
 | ZUGFeRD / Factur-X | the same, on the XML embedded in the PDF |
 
-Known limits: `@EDI Router` has to be typed per message ([why](docs/architecture.md#router-design-hybrid-cascade-cheap-first-extensible)), and calling the EDI tools from chat depends on Ollama's tool calling, which was unreliable with this model when last tried. The web app doesn't depend on either: its chat uses the [assistant service](services/router/README.md), which works around the second.
+Known limits: in chat, only EDIFACT to UBL can be converted so far (the web app's Mapping page does any pair). It is a local model: its explanations can be wrong, the validator's verdict above them is not its own.
 
 ## Prerequisites
 
@@ -57,7 +62,7 @@ Type `/` in Continue chat, with the context named here attached.
 | `/fix` | finds the root cause of an error (`@terminal`, `@problems`) |
 | `/repo-overview` | explains how the repository fits together (`@codebase`) |
 | `/plan-change` | plans a change across files (`@codebase`) |
-| `/edi-validate`, `/edi-map`, `/edi-testdata` | call the EDI tools (Agent mode) |
+| `/edi-validate`, `/edi-map`, `/edi-testdata` | check, convert or create an invoice |
 
 ## Tests
 
@@ -76,11 +81,11 @@ None of them need Ollama, Postgres or a running service. CI runs the same on eve
 curl 127.0.0.1:11434/v1/models
 ```
 
-should list `qwen3-coder:30b`. Then open this folder (or any project) in VS Code, open the Continue panel, and:
+should list `qwen3-coder:30b`. Then start `scripts/dev-up.sh`, open any project in VS Code, open the Continue panel, choose the model **Assistant**, and:
 
 1. Ask it to explain a file.
 2. Request a small inline edit/refactor.
-3. Ask it to generate a unit test for a function.
+3. Ask "create a UBL test invoice and check it". The answer starts with `▸ E-invoicing`.
 
 All three should stream responses from the local model with no network activity — confirm via Activity Monitor's Network tab or `nettop` while chatting.
 
@@ -88,10 +93,11 @@ All three should stream responses from the local model with no network activity 
 
 1. **Generalist assistant**: chat, edit and autocomplete for any language.
 2. **Hardening**: `@codebase` index, slash commands, `dev-up.sh`.
-3. **Spec grounding** (`services/router`): cited lookups over the EDIFACT, UBL and CII specs.
+3. **Spec grounding**: cited lookups over the EDIFACT, UBL and CII specs.
 4. **EDI tools** (`services/mcp-server`): MCP server, optional Docker sandbox.
 5. **More formats**: CII, ZUGFeRD/Factur-X, X12 810, UBL-TR, with the official business rules.
 6. **Web app** (`apps/web`, `services/web-api`): chat with the assistant, and for e-invoicing generate, inspect, map, create, history.
+7. **Assistant with agents** (`agents`, `services/router`): the same in VS Code and the web app.
 
 ## License
 
