@@ -19,6 +19,8 @@ from lxml import etree
 XSD_NS = "http://www.w3.org/2001/XMLSchema"
 CCTS_NS = "urn:un:unece:uncefact:documentation:2"
 
+NO_DESCRIPTION = "is declared with XSD type"  # marks a passage that says nothing else
+
 
 def _local(tag: str) -> str:
     return etree.QName(tag).localname
@@ -130,7 +132,7 @@ def parse_xsd_documentation(path: Path) -> list[tuple[str, str]]:
         name = element.get("name") or element.get("ref")
         type_ = element.get("type")
         if name and type_ and name not in documented_names and element.find("xsd:annotation", ns) is None:
-            results.append((name, f"{name} is declared with XSD type {type_}."))
+            results.append((name, f"{name} {NO_DESCRIPTION} {type_}."))
             documented_names.add(name)
 
     return results

@@ -74,6 +74,8 @@ set `knowledge` in the agent's `agent.yaml`. Everything indexed so far is in the
 - `POST /retrieve {message, domain, k, doc_ids?}` → cited chunks, optionally from
   given documents only, each wrapped in an
   `<<UNTRUSTED_SPEC_REFERENCE>>` delimiter for downstream prompt assembly
+  The search combines meaning, shared words and section names (`search.py`), so
+  `NAD` finds the section NAD.
 
 Searches are logged to `data/logs/*.jsonl` (append-only,
 only a hash and the length of a message, never its text — see threat-model.md I3/R1/R2) and rotated at

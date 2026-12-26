@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from router.agents import AGENTS
 from router.embeddings import embed_one
 from router.knowledge import update_index
-from router.vectorstore import query as vector_query
+from router.search import search
 
 UNTRUSTED_REFERENCE_OPEN = "<<UNTRUSTED_SPEC_REFERENCE doc_id={doc_id} sha256={sha256} section={section}>>"
 UNTRUSTED_REFERENCE_CLOSE = "<</UNTRUSTED_SPEC_REFERENCE>>"
@@ -41,23 +41,14 @@ def retrieve(
         raise ValueError(f"no agent with documents: {agent_id!r}")
 
     update_index(agent)
-    vector = embed_one(message)
-    result = vector_query(agent.knowledge, vector, k=k, doc_ids=doc_ids)
-
-    ids = result.get("ids", [[]])[0]
-    documents = result.get("documents", [[]])[0]
-    metadatas = result.get("metadatas", [[]])[0]
-    distances = result.get("distances", [[]])[0]
-
-    chunks: list[CitedChunk] = []
-    for chunk_id, text, metadata, distance in zip(ids, documents, metadatas, distances):
-        chunks.append(
-            CitedChunk(
-                doc_id=metadata.get("source_doc", chunk_id),
-                sha256=metadata.get("sha256", ""),
-                section=metadata.get("section", "unknown"),
-                score=1 - distance,
-                text=text,
-            )
+    hits = search(agent.knowledge, message, embed_one(message), k=k, doc_ids=doc_ids)
+    return [
+        CitedChunk(
+            doc_id=hit.metadata.get("source_doc", "unknown"),
+            sha256=hit.metadata.get("sha256", ""),
+            section=hit.metadata.get("section", "unknown"),
+            score=hit.score,
+            text=hit.text,
         )
-    return chunks
+        for hit in hits
+    ]
